@@ -252,7 +252,6 @@ function describeLabSampleImpact({
     };
   }
 
-  const paragraphs = [];
   const receivedDate = assessment?.samplesReceivedDate
     ? new Date(assessment.samplesReceivedDate)
     : null;
@@ -260,18 +259,19 @@ function describeLabSampleImpact({
     receivedDate && !Number.isNaN(receivedDate.getTime())
       ? format(receivedDate, "d MMM yyyy")
       : null;
-  paragraphs.push(
-    receivedLabel
-      ? `Samples were sent to the lab on ${receivedLabel}.`
-      : "Samples for this assessment are already with the lab.",
-  );
-  if (added.length && !removed.length) {
-    paragraphs.push(
-      `${added.join(", ")} will be sent to the lab. Results already recorded on the other samples will be kept.`,
+  const addingOnly = added.length > 0 && removed.length === 0;
+  const removingOnly = removed.length > 0 && added.length === 0;
+  const details = [];
+
+  if (addingOnly) {
+    details.push(
+      `${added.join(", ")} will be added to the existing lab job. Results already recorded on the other samples will be kept.`,
     );
-  } else if (removed.length && !added.length) {
-    paragraphs.push(
-      `${removed.join(", ")} will be removed from the lab job.`,
+  } else if (removingOnly) {
+    details.push(
+      receivedLabel
+        ? `Samples were sent to the lab on ${receivedLabel}. ${removed.join(", ")} will be removed from that lab job.`
+        : `${removed.join(", ")} will be removed from the lab job.`,
     );
     if (deleteItem) {
       const analysedNotes = primaryLabSamples(items)
@@ -287,43 +287,61 @@ function describeLabSampleImpact({
             ? `${ref} is analysed (${result}). That result will be deleted.`
             : `${ref} is analysed. That result will be deleted.`;
         });
-      if (analysedNotes.length) paragraphs.push(analysedNotes.join(" "));
+      if (analysedNotes.length) details.push(analysedNotes.join(" "));
     }
   } else {
-    paragraphs.push(
+    details.push(
       `The lab samples will change: ${removed.join(", ")} removed, ${added.join(", ")} added. Results on samples that stay will be kept.`,
     );
   }
 
+  const receiptNotice = added.length
+    ? `The added sample${added.length === 1 ? "" : "s"} will include the sample receipt date of the original batch${receivedLabel ? ` (${receivedLabel})` : ""}. If that is not acceptable, create a new assessment for the new sample(s).`
+    : null;
+
+  const followUps = [];
   const fibreAuthorised =
     assessment?.reportApprovedBy != null &&
     String(assessment.reportApprovedBy).trim() !== "";
   if (fibreAuthorised) {
-    paragraphs.push("The Fibre ID report will need to be authorised again.");
+    followUps.push("The Fibre ID report will need to be authorised again.");
   }
   if (
     assessment?.status === "report-ready-for-review" ||
     assessment?.status === "complete"
   ) {
-    paragraphs.push(
+    followUps.push(
       "The assessment report will need to be finalised again before it can be authorised.",
     );
   }
 
-  const title =
-    added.length && !removed.length
+  const title = addingOnly
+    ? added.length === 1
       ? "Send this sample to the lab"
-      : removed.length && !added.length
+      : "Send these samples to the lab"
+    : removingOnly
+      ? removed.length === 1
         ? "Remove this sample from the lab"
-        : "Update the lab samples";
-  const confirmLabel =
-    added.length && !removed.length
+        : "Remove these samples from the lab"
+      : "Update the lab samples";
+  const confirmLabel = addingOnly
+    ? added.length === 1
       ? "Add and send this sample"
-      : removed.length && !added.length
-        ? "Remove sample"
-        : "Update lab samples";
-  const confirmColor = removed.length && !added.length ? "error" : "primary";
-  return { changed: true, title, paragraphs, confirmLabel, confirmColor };
+      : "Add and send these samples"
+    : removingOnly
+      ? "Remove sample"
+      : "Update lab samples";
+  const confirmColor = removingOnly ? "error" : "primary";
+  return {
+    changed: true,
+    title,
+    details,
+    receiptNotice,
+    followUps,
+    paragraphs: [...details, ...followUps],
+    confirmLabel,
+    confirmColor,
+  };
 }
 
 const isVisuallyAssessedContent = (ac) => {
@@ -4756,17 +4774,95 @@ const AssessmentItems = () => {
           onClose={() => setLabSamplePrompt(null)}
           maxWidth="sm"
           fullWidth
+          PaperProps={{
+            sx: {
+              borderRadius: 3,
+              boxShadow: "0 20px 60px rgba(0, 0, 0, 0.15)",
+            },
+          }}
         >
-          <DialogTitle>{labSamplePrompt?.title}</DialogTitle>
-          <DialogContent>
-            {(labSamplePrompt?.paragraphs || []).map((paragraph) => (
-              <Typography key={paragraph} variant="body1" sx={{ mb: 1.5 }}>
+          <DialogTitle
+            sx={{
+              pb: 1,
+              px: 3,
+              pt: 3,
+              border: "none",
+              display: "flex",
+              alignItems: "center",
+              gap: 2,
+            }}
+          >
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 40,
+                height: 40,
+                borderRadius: "50%",
+                bgcolor:
+                  labSamplePrompt?.confirmColor === "error"
+                    ? "error.main"
+                    : "warning.main",
+                color: "white",
+                flexShrink: 0,
+              }}
+            >
+              {labSamplePrompt?.confirmColor === "error" ? (
+                <DeleteIcon sx={{ fontSize: 20 }} />
+              ) : (
+                <WarningIcon sx={{ fontSize: 20 }} />
+              )}
+            </Box>
+            <Typography variant="h5" component="div" sx={{ fontWeight: 600 }}>
+              {labSamplePrompt?.title}
+            </Typography>
+          </DialogTitle>
+          <DialogContent sx={{ px: 3, pt: 2, pb: 1, border: "none" }}>
+            {(labSamplePrompt?.details || []).map((paragraph) => (
+              <Typography
+                key={paragraph}
+                variant="body1"
+                sx={{ color: "text.primary", mb: 1.5 }}
+              >
+                {paragraph}
+              </Typography>
+            ))}
+            {labSamplePrompt?.receiptNotice && (
+              <Alert
+                severity="warning"
+                icon={<WarningIcon fontSize="inherit" />}
+                sx={{
+                  mt: 0.5,
+                  mb: 1.5,
+                  alignItems: "flex-start",
+                  "& .MuiAlert-message": { fontWeight: 700 },
+                }}
+              >
+                {labSamplePrompt.receiptNotice}
+              </Alert>
+            )}
+            {(labSamplePrompt?.followUps || []).map((paragraph) => (
+              <Typography
+                key={paragraph}
+                variant="body2"
+                sx={{ color: "text.secondary", mb: 1 }}
+              >
                 {paragraph}
               </Typography>
             ))}
           </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2 }}>
-            <Button onClick={() => setLabSamplePrompt(null)} variant="outlined">
+          <DialogActions sx={{ px: 3, pb: 3, pt: 2, gap: 2, border: "none" }}>
+            <Button
+              onClick={() => setLabSamplePrompt(null)}
+              variant="outlined"
+              sx={{
+                minWidth: 100,
+                borderRadius: 2,
+                textTransform: "none",
+                fontWeight: 500,
+              }}
+            >
               Cancel
             </Button>
             <Button
@@ -4777,6 +4873,12 @@ const AssessmentItems = () => {
               }}
               variant="contained"
               color={labSamplePrompt?.confirmColor || "primary"}
+              sx={{
+                minWidth: 140,
+                borderRadius: 2,
+                textTransform: "none",
+                fontWeight: 500,
+              }}
             >
               {labSamplePrompt?.confirmLabel || "Continue"}
             </Button>
