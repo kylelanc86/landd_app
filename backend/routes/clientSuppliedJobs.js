@@ -30,6 +30,7 @@ const {
   sendRevisionError,
   notifyEmployeeRevision,
   REPORT_LABELS,
+  alignReusedRevisionIssueDate,
 } = require('../services/reportRevisionService');
 
 /** AsbestosAssessment collection name in Mongo (mongoose default plural, lowercased). */
@@ -439,7 +440,9 @@ router.get('/:id', auth, checkPermission('clientSup.view'), async (req, res) => 
     if (!job) {
       return res.status(404).json({ message: 'Client supplied job not found' });
     }
-    
+
+    await alignReusedRevisionIssueDate(job);
+
     res.json(job);
   } catch (err) {
     res.status(500).json({ message: 'Failed to fetch client supplied job', error: err.message });
@@ -701,6 +704,8 @@ router.post('/:id/revise-report', auth, checkPermission('clientSup.edit'), async
       });
     }
 
+    await alignReusedRevisionIssueDate(job);
+
     const request = readRevisionRequest(req);
     const reportType = job.jobType === 'Fibre Count' ? 'fibre_count' : 'fibre_id';
     const currentRevision = typeof job.revision === 'number' ? job.revision : 0;
@@ -715,6 +720,8 @@ router.post('/:id/revise-report', auth, checkPermission('clientSup.edit'), async
         revisedBy: req.user._id || req.user.id,
         pdfBuffer: request.pdfBuffer,
         filename: request.filename,
+        issuedAt: job.reportIssueDate,
+        approvedBy: job.reportApprovedBy,
       });
     }
 
@@ -724,6 +731,10 @@ router.post('/:id/revise-report', auth, checkPermission('clientSup.edit'), async
     job.status = 'Analysis Complete';
     job.reportApprovedBy = undefined;
     job.markModified('reportApprovedBy');
+    // Clear only this version's issue date. reportReference stays so the filename
+    // keeps the first issue date; the next authorisation stamps a new version date.
+    job.reportIssueDate = undefined;
+    job.markModified('reportIssueDate');
     job.authorisationRequestedBy = undefined;
     job.authorisationRequestedByEmail = undefined;
     job.markModified('authorisationRequestedBy');
@@ -743,6 +754,7 @@ router.post('/:id/revise-report', auth, checkPermission('clientSup.edit'), async
           authorisationRequestedBy: 1,
           authorisationRequestedByEmail: 1,
           reportViewedAt: 1,
+          reportIssueDate: 1,
         },
       },
     );
@@ -942,7 +954,11 @@ router.post('/:id/authorise', auth, checkPermission('clientSup.edit'), async (re
         : req.user?.email || 'Unknown';
 
     job.reportApprovedBy = approver;
-    if (!job.reportIssueDate) {
+    const revision = typeof job.revision === 'number' ? job.revision : 0;
+    const previousIssueDate = job.reportIssueDate || null;
+    // Revision 0 can keep a date already stored. Each later revision is issued
+    // on the day it is authorised, not on the original report date.
+    if (!previousIssueDate || revision > 0) {
       job.reportIssueDate = new Date();
     }
     job.status = 'Completed';
@@ -955,11 +971,15 @@ router.post('/:id/authorise', auth, checkPermission('clientSup.edit'), async (re
         job.jobType === 'Fibre Count'
           ? buildFibreCountFilename
           : buildFibreIDFilename;
+      // Keep the first issue date in the filename when a later revision is
+      // authorised after the frozen reference was lost.
+      const referenceDate =
+        revision > 0 && previousIssueDate ? previousIssueDate : job.reportIssueDate;
       job.reportReference = toReportReference(
         builder({
           projectId: projectID,
           siteName: projectName,
-          reportIssueDate: job.reportIssueDate,
+          reportIssueDate: referenceDate,
           includeRevision: false,
           includeExtension: false,
         }),

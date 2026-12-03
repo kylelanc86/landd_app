@@ -11,7 +11,7 @@ const AsbestosClearance = require('../models/clearanceTemplates/asbestos/Asbesto
 const CustomDataFieldGroup = require('../models/CustomDataFieldGroup');
 const LeadRemovalJob = require('../models/LeadRemovalJob');
 const LeadClearance = require('../models/clearanceTemplates/lead/LeadClearance');
-const { formatDateSydney, formatClearanceDateSydney, todaySydney, SYDNEY_TZ } = require('../utils/dateUtils');
+const { formatDateSydney, formatClearanceDateSydney, SYDNEY_TZ } = require('../utils/dateUtils');
 const {
   buildAsbestosClearanceFilename,
   buildLeadClearanceFilename,
@@ -36,6 +36,7 @@ const {
 } = require('../utils/asbestosAssessmentItems');
 const { resolveSitePlanAppendices } = require('../utils/sitePlanAppendices');
 const { buildArrowOverlaysHtml: buildPdfArrowOverlaysHtml } = require('../utils/photoArrows');
+const { buildRevisionHistoryRows } = require('../services/reportRevisionService');
 
 // Initialize DocRaptor service
 const docRaptorService = new DocRaptorService();
@@ -105,7 +106,7 @@ function assessmentReportIsAuthorised(assessmentData) {
   );
 }
 
-/** Unauthorised asbestos/residential reports use [DRAFT]. The saved issue date is kept for the next authorisation. */
+/** Unauthorised asbestos/residential reports use [DRAFT]. A revise clears the saved issue date so the next authorisation stamps a new one. */
 function resolveAssessmentReportFilename(assessmentData, options = {}) {
   const {
     projectId,
@@ -984,69 +985,12 @@ const generateClearanceHTMLV2 = async (clearanceData, pdfId = 'unknown') => {
       .replace(/\[CLIENT_NAME\]/g, clearanceData.projectId?.client?.name || clearanceData.clientName || 'Unknown Client')
 
 
-    // Get PDF generation date (current date in Sydney) - used for Issue Date in document details and Original Issue in revision history
-    const pdfGenerationDate = todaySydney();
-    
-    // Generate revision history rows
-    const generateRevisionHistory = (reportAuthoriserText) => {
-      const revision = clearanceData.revision || 0;
-      // Approved By should be the same as report authoriser
-      const approvedBy = reportAuthoriserText;
-      
-      if (revision === 0) {
-        // Original report - no revisions
-        return `
-          <tr>
-            <td>Original Issue</td>
-            <td>0</td>
-            <td>${approvedBy}</td>
-            <td>${pdfGenerationDate}</td>
-          </tr>
-        `;
-      } else {
-        // Revised report - show revision history with actual reasons
-        let revisionRows = `
-          <tr>
-            <td>Original Issue</td>
-            <td>0</td>
-            <td>${approvedBy}</td>
-            <td>${pdfGenerationDate}</td>
-          </tr>
-        `;
-        
-        // Use actual revision reasons if available
-        if (clearanceData.revisionReasons && clearanceData.revisionReasons.length > 0) {
-          clearanceData.revisionReasons.forEach((revisionData) => {
-            const revisionDate = revisionData.revisedAt ? formatDateSydney(revisionData.revisedAt) : pdfGenerationDate;
-            // Approved By should be the same as report authoriser
-            const revisedByApprovedBy = approvedBy;
-            
-            revisionRows += `
-              <tr>
-                <td>${revisionData.reason}</td>
-                <td>${revisionData.revisionNumber}</td>
-                <td>${revisedByApprovedBy}</td>
-                <td>${revisionDate}</td>
-              </tr>
-            `;
-          });
-        } else {
-          // Fallback to generic revision text if no reasons stored
-          for (let i = 1; i <= revision; i++) {
-            revisionRows += `
-              <tr>
-                <td>Report Revision</td>
-                <td>${i}</td>
-                <td>${approvedBy}</td>
-                <td>${pdfGenerationDate}</td>
-              </tr>
-            `;
-          }
-        }
-        
-        return revisionRows;
-      }
-    };
+    const clearanceAuthorised = Boolean(
+      clearanceData.reportApprovedBy && String(clearanceData.reportApprovedBy).trim()
+    );
+    const currentIssueDateLabel = clearanceAuthorised && clearanceData.reportIssueDate
+      ? formatDateSydney(clearanceData.reportIssueDate)
+      : '<span style="color: red;">Awaiting authorisation</span>';
 
     // Determine filename for version control (use vehicle description for Vehicle/Equipment)
     let filenameSiteName = clearanceData.projectId?.name || 'Unknown';
@@ -1076,30 +1020,41 @@ const generateClearanceHTMLV2 = async (clearanceData, pdfId = 'unknown') => {
       reportAuthoriserText = '<span style="color: red;">Awaiting Authorisation</span>';
     }
     
+    const revisionHistoryRows = await buildRevisionHistoryRows({
+      reportType: 'clearance',
+      reportId: clearanceData._id,
+      reportKey: 'clearance',
+      currentRevision: clearanceData.revision || 0,
+      currentIssueDate: clearanceData.reportIssueDate,
+      currentApprovedByHtml: reportAuthoriserText,
+      isAuthorised: clearanceAuthorised,
+    });
+    const versionControlReference = clearanceAuthorised && clearanceData.reportReference
+      ? toReportReference(clearanceData.reportReference)
+      : toReportReference(buildAsbestosClearanceFilename({
+          projectId: clearanceData.projectId?.projectID || 'Unknown',
+          clearanceType: clearanceData.clearanceType,
+          siteName: filenameSiteName,
+          reportIssueDate: clearanceAuthorised ? clearanceData.reportIssueDate : null,
+          sequenceNumber: clearanceAuthorised ? clearanceData.sequenceNumber : undefined,
+          includeRevision: false,
+          includeExtension: false,
+        }));
+
     // Populate version control template with data
     const populatedVersionControl = versionControlTemplateWithUrl
       .replace(/\[REPORT_TYPE\]/g, clearanceData.clearanceType || 'Non-Friable')
       .replace(/\[REPORT_TITLE\]/g, versionControlTitle)
       .replace(/\[SITE_ADDRESS\]/g, siteAddress)
       .replace(/\[CLIENT_NAME\]/g, clearanceData.projectId?.client?.name || clearanceData.clientName || 'Unknown Client')
-      .replace(/\[CLEARANCE_DATE\]/g, pdfGenerationDate) // Use PDF generation date for Issue Date in document details
+      .replace(/\[CLEARANCE_DATE\]/g, currentIssueDateLabel)
       .replace(/\[LAA_NAME\]/g, clearanceData.createdBy?.firstName && clearanceData.createdBy?.lastName ? `${clearanceData.createdBy.firstName} ${clearanceData.createdBy.lastName}` : clearanceData.LAA || 'Unknown LAA')
       .replace(/\[REPORT_AUTHORISER\]/g, reportAuthoriserText)
-      .replace(/\[FILENAME\]/g, clearanceData.reportReference
-        ? toReportReference(clearanceData.reportReference)
-        : buildAsbestosClearanceFilename({
-            projectId: clearanceData.projectId?.projectID || 'Unknown',
-            clearanceType: clearanceData.clearanceType,
-            siteName: filenameSiteName,
-            reportIssueDate: clearanceData.reportIssueDate,
-            sequenceNumber: clearanceData.sequenceNumber,
-            includeRevision: false,
-            includeExtension: false,
-          }))
+      .replace(/\[FILENAME\]/g, versionControlReference)
       .replace(/\[LOGO_PATH\]/g, `data:image/png;base64,${logoBase64}`)
       .replace(/\[WATERMARK_PATH\]/g, `data:image/png;base64,${watermarkBase64}`)
       .replace(/\[FOOTER_TEXT\]/g, footerText)
-      .replace(/<tr>\s*<td style="height: 32px"><\/td>\s*<td><\/td>\s*<td><\/td>\s*<td><\/td>\s*<\/tr>/g, generateRevisionHistory(reportAuthoriserText));
+      .replace(/<tr>\s*<td style="height: 32px"><\/td>\s*<td><\/td>\s*<td><\/td>\s*<td><\/td>\s*<\/tr>/g, revisionHistoryRows);
 
     // Generate clearance items table headers
     const generateClearanceItemsHeaders = () => {
@@ -1677,7 +1632,13 @@ const generateEnclosureCertificateHTML = async (
   }
   const clearanceDateLabel = formatClearanceDate(clearanceDateForPlaceholders);
   const inspectionDateLabel = clearanceDateLabel;
-  const issueDate = formatClearanceDate(new Date());
+  const enclosureAuthorised = Boolean(
+    clearanceData?.enclosureCertificateApprovedBy &&
+      String(clearanceData.enclosureCertificateApprovedBy).trim()
+  );
+  const issueDate = enclosureAuthorised && clearanceData?.enclosureCertificateIssueDate
+    ? formatClearanceDate(clearanceData.enclosureCertificateIssueDate)
+    : 'Awaiting authorisation';
   const inspectedByTrimmed = (clearanceData?.enclosureInspectedBy || "").trim();
   const laaFromField = (clearanceData?.LAA || "").trim();
   const laaName = inspectedByTrimmed || laaFromField || "Unknown LAA";
@@ -1786,25 +1747,27 @@ const generateEnclosureCertificateHTML = async (
     "\n        ",
   );
 
-  const revisionRows = `
-    <tr>
-      <td>Original Issue</td>
-      <td>0</td>
-      <td>${enclosureCertificateApprovedBy}</td>
-      <td>${issueDate}</td>
-    </tr>
-  `;
-  const versionFilename = clearanceData.enclosureCertificateReportReference
+  const revisionRows = await buildRevisionHistoryRows({
+    reportType: 'enclosure_certificate',
+    reportId: clearanceData?._id,
+    reportKey: 'enclosure_certificate',
+    currentRevision: clearanceData?.revision || 0,
+    currentIssueDate: clearanceData?.enclosureCertificateIssueDate,
+    currentApprovedByHtml: enclosureCertificateApprovedBy,
+    isAuthorised: enclosureAuthorised,
+  });
+  const versionFilename = enclosureAuthorised && clearanceData.enclosureCertificateReportReference
     ? toReportReference(clearanceData.enclosureCertificateReportReference)
-    : buildEnclosureCertificateFilename({
+    : toReportReference(buildEnclosureCertificateFilename({
         projectId: projectReference,
         siteName: siteAddress,
-        reportIssueDate: clearanceData.enclosureCertificateIssueDate,
-        sequenceNumber:
-          clearanceData.enclosureSequenceNumber ?? clearanceData.sequenceNumber,
+        reportIssueDate: enclosureAuthorised ? clearanceData.enclosureCertificateIssueDate : null,
+        sequenceNumber: enclosureAuthorised
+          ? (clearanceData.enclosureSequenceNumber ?? clearanceData.sequenceNumber)
+          : undefined,
         includeRevision: false,
         includeExtension: false,
-      });
+      }));
   const populatedVersionControl = versionControlTemplate
     .replace(/\[REPORT_TYPE\]/g, "Enclosure Inspection")
     .replace(/\[REPORT_TITLE\]/g, "ENCLOSURE INSPECTION CERTIFICATE")
@@ -2620,80 +2583,46 @@ const generateLeadClearanceHTML = async (clearanceData, pdfId = 'unknown') => {
     : fs.readFileSync(path.join(__dirname, '../templates/DocRaptor/AsbestosClearance/VersionControl.html'), 'utf8');
   const versionControlTemplateWithUrl = versionControlTemplate.replace(/\[FRONTEND_URL\]/g, frontendUrl);
 
-  const pdfGenerationDate = formatDateSydney(new Date());
+  const leadAuthorised = Boolean(
+    clearanceData.reportApprovedBy && String(clearanceData.reportApprovedBy).trim()
+  );
+  const leadIssueDateLabel = leadAuthorised && clearanceData.reportIssueDate
+    ? formatDateSydney(clearanceData.reportIssueDate)
+    : '<span style="color: red;">Awaiting authorisation</span>';
   const laaName = (clearanceData.createdBy?.firstName && clearanceData.createdBy?.lastName)
     ? `${clearanceData.createdBy.firstName} ${clearanceData.createdBy.lastName}`
     : consultant;
-  const versionControlFilename = clearanceData.reportReference
+  const versionControlFilename = leadAuthorised && clearanceData.reportReference
     ? toReportReference(clearanceData.reportReference)
-    : buildLeadClearanceFilename({
+    : toReportReference(buildLeadClearanceFilename({
         projectId: jobRef,
         siteName: siteAddress,
-        reportIssueDate: clearanceData.reportIssueDate,
-        sequenceNumber: clearanceData.sequenceNumber,
+        reportIssueDate: leadAuthorised ? clearanceData.reportIssueDate : null,
+        sequenceNumber: leadAuthorised ? clearanceData.sequenceNumber : undefined,
         includeRevision: false,
         includeExtension: false,
-      });
-
-  const generateLeadRevisionHistory = () => {
-    const revision = clearanceData.revision || 0;
-    const approvedBy = reportAuthoriserText;
-    if (revision === 0) {
-      return `
-          <tr>
-            <td>Original Issue</td>
-            <td>0</td>
-            <td>${approvedBy}</td>
-            <td>${pdfGenerationDate}</td>
-          </tr>
-        `;
-    }
-    let revisionRows = `
-          <tr>
-            <td>Original Issue</td>
-            <td>0</td>
-            <td>${approvedBy}</td>
-            <td>${pdfGenerationDate}</td>
-          </tr>
-        `;
-    if (clearanceData.revisionReasons && clearanceData.revisionReasons.length > 0) {
-      clearanceData.revisionReasons.forEach((revisionData) => {
-        const revisionDate = revisionData.revisedAt ? formatDateSydney(revisionData.revisedAt) : pdfGenerationDate;
-        revisionRows += `
-              <tr>
-                <td>${escapeHtml(revisionData.reason || '')}</td>
-                <td>${revisionData.revisionNumber}</td>
-                <td>${approvedBy}</td>
-                <td>${revisionDate}</td>
-              </tr>
-            `;
-      });
-    } else {
-      for (let i = 1; i <= revision; i++) {
-        revisionRows += `
-              <tr>
-                <td>Report Revision</td>
-                <td>${i}</td>
-                <td>${approvedBy}</td>
-                <td>${pdfGenerationDate}</td>
-              </tr>
-            `;
-      }
-    }
-    return revisionRows;
-  };
+      }));
+  const leadRevisionHistoryRows = await buildRevisionHistoryRows({
+    reportType: 'lead_clearance',
+    reportId: clearanceData._id,
+    reportKey: 'lead_clearance',
+    currentRevision: clearanceData.revision || 0,
+    currentIssueDate: clearanceData.reportIssueDate,
+    currentApprovedByHtml: reportAuthoriserText,
+    isAuthorised: leadAuthorised,
+  });
 
   const populatedVersionControl = versionControlTemplateWithUrl
     .replace(/\[REPORT_TITLE\]/g, 'LEAD REMOVAL CLEARANCE CERTIFICATE')
     .replace(/\[SITE_ADDRESS\]/g, escapeHtml(siteAddress))
     .replace(/\[CLIENT_NAME\]/g, escapeHtml(clearanceData.projectId?.client?.name || clearanceData.clientName || 'Unknown Client'))
-    .replace(/\[CLEARANCE_DATE\]/g, pdfGenerationDate)
+    .replace(/\[CLEARANCE_DATE\]/g, leadIssueDateLabel)
     .replace(/\[LAA_NAME\]/g, escapeHtml(laaName))
     .replace(/\[FILENAME\]/g, escapeHtml(versionControlFilename))
     .replace(/\[LOGO_PATH\]/g, `data:image/png;base64,${logoBase64}`)
     .replace(/\[WATERMARK_PATH\]/g, `data:image/png;base64,${watermarkBase64}`)
     .replace(/\[FOOTER_TEXT\]/g, escapeHtml(footerText))
-    .replace(/<tr>\s*<td style="height: 32px"><\/td>\s*<td><\/td>\s*<td><\/td>\s*<td><\/td>\s*<\/tr>/g, generateLeadRevisionHistory());
+    .replace(/<tr>\s*<td style="height: 32px"><\/td>\s*<td><\/td>\s*<td><\/td>\s*<td><\/td>\s*<\/tr>/g, leadRevisionHistoryRows);
 
   const mainReportPageCount = hasDustOrSoilSamples ? 3 : 2;
 
@@ -3247,7 +3176,10 @@ router.post('/generate-asbestos-clearance-v2', async (req, res) => {
     if (clearanceData.clearanceType === 'Vehicle/Equipment' && clearanceData.vehicleEquipmentDescription) {
       siteName = clearanceData.vehicleEquipmentDescription;
     }
-    const filename = clearanceData.reportReference
+    const clearanceDownloadAuthorised = Boolean(
+      clearanceData.reportApprovedBy && String(clearanceData.reportApprovedBy).trim()
+    );
+    const filename = clearanceDownloadAuthorised && clearanceData.reportReference
       ? withRevisionAndExtension(
           clearanceData.reportReference,
           clearanceData.revision,
@@ -3257,8 +3189,8 @@ router.post('/generate-asbestos-clearance-v2', async (req, res) => {
           projectId,
           clearanceType: clearanceData.clearanceType,
           siteName,
-          reportIssueDate: clearanceData.reportIssueDate,
-          sequenceNumber: clearanceData.sequenceNumber,
+          reportIssueDate: clearanceDownloadAuthorised ? clearanceData.reportIssueDate : null,
+          sequenceNumber: clearanceDownloadAuthorised ? clearanceData.sequenceNumber : undefined,
           revision: clearanceData.revision,
         });
 
@@ -3376,7 +3308,11 @@ router.post("/generate-enclosure-certificate", async (req, res) => {
       prince_options: { page_margin: "0.5in", media: "print", html_mode: "quirks" },
     });
 
-    const filename = enclosureClearanceData.enclosureCertificateReportReference
+    const enclosureDownloadAuthorised = Boolean(
+      enclosureClearanceData.enclosureCertificateApprovedBy &&
+        String(enclosureClearanceData.enclosureCertificateApprovedBy).trim()
+    );
+    const filename = enclosureDownloadAuthorised && enclosureClearanceData.enclosureCertificateReportReference
       ? withRevisionAndExtension(
           enclosureClearanceData.enclosureCertificateReportReference,
           enclosureClearanceData.revision,
@@ -3385,8 +3321,10 @@ router.post("/generate-enclosure-certificate", async (req, res) => {
       : buildEnclosureCertificateFilename({
           projectId,
           siteName,
-          reportIssueDate: enclosureClearanceData.enclosureCertificateIssueDate,
-          sequenceNumber: enclosureSequenceNumber,
+          reportIssueDate: enclosureDownloadAuthorised
+            ? enclosureClearanceData.enclosureCertificateIssueDate
+            : null,
+          sequenceNumber: enclosureDownloadAuthorised ? enclosureSequenceNumber : undefined,
           revision: enclosureClearanceData.revision,
         });
 
@@ -3834,7 +3772,10 @@ router.post('/generate-lead-clearance-v2', async (req, res) => {
 
     const projectId = leadClearanceData.projectId?.projectID || leadClearanceData.project?.projectID || leadClearanceData.projectId || 'Unknown';
     const siteName = leadClearanceData.projectId?.name || leadClearanceData.project?.name || leadClearanceData.siteName || 'Unknown';
-    const filename = leadClearanceData.reportReference
+    const leadDownloadAuthorised = Boolean(
+      leadClearanceData.reportApprovedBy && String(leadClearanceData.reportApprovedBy).trim()
+    );
+    const filename = leadDownloadAuthorised && leadClearanceData.reportReference
       ? withRevisionAndExtension(
           leadClearanceData.reportReference,
           leadClearanceData.revision,
@@ -3843,8 +3784,8 @@ router.post('/generate-lead-clearance-v2', async (req, res) => {
       : buildLeadClearanceFilename({
           projectId,
           siteName,
-          reportIssueDate: leadClearanceData.reportIssueDate,
-          sequenceNumber: leadClearanceData.sequenceNumber,
+          reportIssueDate: leadDownloadAuthorised ? leadClearanceData.reportIssueDate : null,
+          sequenceNumber: leadDownloadAuthorised ? leadClearanceData.sequenceNumber : undefined,
           revision: leadClearanceData.revision,
         });
 
@@ -4970,13 +4911,22 @@ const generateAssessmentHTML = async (assessmentData) => {
     const reportAuthorName = assessmentData.LAA || (assessmentData.assessorId?.firstName && assessmentData.assessorId?.lastName
       ? `${assessmentData.assessorId.firstName} ${assessmentData.assessorId.lastName}` : null) || 'Unknown Assessor';
     // Revision history: assessment report authorisation only (not Fibre ID approval)
-    const isLeadAssessmentReport = assessmentData.jobType === 'lead-assessment';
     const awaitingAuthorisationHtml = '<span style="color:#d32f2f; font-weight:600;">Awaiting authorisation</span>';
-    const reportApprovedBy = assessmentData.reportAuthorisedBy || (isLeadAssessmentReport ? awaitingAuthorisationHtml : 'Awaiting authorisation');
-    const reportIssueDate = assessmentData.reportAuthorisedAt
+    const assessmentAuthorised = assessmentReportIsAuthorised(assessmentData);
+    const documentIssueDate = assessmentAuthorised && assessmentData.reportAuthorisedAt
       ? formatDateSydney(assessmentData.reportAuthorisedAt)
-      : (isLeadAssessmentReport ? awaitingAuthorisationHtml : 'Awaiting authorisation');
-    const documentIssueDate = todaySydney();
+      : awaitingAuthorisationHtml;
+    const assessmentRevisionRows = await buildRevisionHistoryRows({
+      reportType: 'asbestos_assessment',
+      reportId: assessmentData._id,
+      reportKey: 'asbestos_assessment',
+      currentRevision: assessmentData.revision || 0,
+      currentIssueDate: assessmentData.reportAuthorisedAt,
+      currentApprovedByHtml: assessmentAuthorised
+        ? escapeHtml(assessmentData.reportAuthorisedBy)
+        : awaitingAuthorisationHtml,
+      isAuthorised: assessmentAuthorised,
+    });
 
     const assessmentIntrusivenessLabel = assessmentData.intrusiveness === 'intrusive' || 'non-intrusive';
     // Populate cover template with data (REPORT_TITLE, SITE_ADDRESS, SECONDARY_HEADER, CLIENT_NAME, JOB_REFERENCE, ASSESSMENT_DATE, INTRUSIVENESS, no watermark/footer)
@@ -5010,11 +4960,13 @@ const generateAssessmentHTML = async (assessmentData) => {
       .replace(/\[DOCUMENT_ISSUE_DATE\]/g, documentIssueDate)
       .replace(/\[ASSESSOR_NAME\]/g, reportAuthorName)
       .replace(/\[FILENAME\]/g, versionControlFilename)
-      .replace(/\[REPORT_APPROVED_BY\]/g, reportApprovedBy)
-      .replace(/\[REPORT_ISSUE_DATE\]/g, reportIssueDate)
       .replace(/\[LOGO_PATH\]/g, `data:image/png;base64,${logoBase64}`)
       .replace(/\[WATERMARK_PATH\]/g, `data:image/png;base64,${watermarkBase64}`)
-      .replace(/\[FOOTER_TEXT\]/g, assessmentFooterText);
+      .replace(/\[FOOTER_TEXT\]/g, assessmentFooterText)
+      .replace(
+        /<tr>\s*<td>Original issue<\/td>\s*<td>0<\/td>\s*<td>\[REPORT_APPROVED_BY\]<\/td>\s*<td>\[REPORT_ISSUE_DATE\]<\/td>\s*<\/tr>/i,
+        assessmentRevisionRows,
+      );
 
     // Generate first assessment register item for the main page
     const assessmentItems = assessmentData.items || [];
@@ -5915,13 +5867,22 @@ const generateAssessmentCoverVersionHTMLV3 = async (assessmentData, isResidentia
   }
 
   // Revision history: assessment report authorisation only (not Fibre ID approval)
-  const isLeadAssessmentReport = assessmentData.jobType === 'lead-assessment';
   const awaitingAuthorisationHtml = '<span style="color:#d32f2f; font-weight:600;">Awaiting authorisation</span>';
-  const reportApprovedBy = assessmentData.reportAuthorisedBy || (isLeadAssessmentReport ? awaitingAuthorisationHtml : 'Awaiting authorisation');
-  const reportIssueDate = assessmentData.reportAuthorisedAt
+  const assessmentAuthorised = assessmentReportIsAuthorised(assessmentData);
+  const documentIssueDate = assessmentAuthorised && assessmentData.reportAuthorisedAt
     ? formatDateSydney(assessmentData.reportAuthorisedAt)
-    : (isLeadAssessmentReport ? awaitingAuthorisationHtml : 'Awaiting authorisation');
-  const documentIssueDate = todaySydney();
+    : awaitingAuthorisationHtml;
+  const assessmentRevisionRows = await buildRevisionHistoryRows({
+    reportType: 'asbestos_assessment',
+    reportId: assessmentData._id,
+    reportKey: 'asbestos_assessment',
+    currentRevision: assessmentData.revision || 0,
+    currentIssueDate: assessmentData.reportAuthorisedAt,
+    currentApprovedByHtml: assessmentAuthorised
+      ? escapeHtml(assessmentData.reportAuthorisedBy)
+      : awaitingAuthorisationHtml,
+    isAuthorised: assessmentAuthorised,
+  });
 
   const assessmentIntrusivenessLabelV3 = assessmentData.intrusiveness === 'intrusive' ? 'intrusive' : 'non-intrusive';
   const populatedCover = coverTemplateWithUrl
@@ -5946,8 +5907,10 @@ const generateAssessmentCoverVersionHTMLV3 = async (assessmentData, isResidentia
     .replace(/\[LOGO_PATH\]/g, `data:image/png;base64,${logoBase64}`)
     .replace(/\[WATERMARK_PATH\]/g, `data:image/png;base64,${watermarkBase64}`)
     .replace(/\[FOOTER_TEXT\]/g, assessmentFooterText)
-    .replace(/\[REPORT_APPROVED_BY\]/g, reportApprovedBy)
-    .replace(/\[REPORT_ISSUE_DATE\]/g, reportIssueDate);
+    .replace(
+      /<tr>\s*<td>Original issue<\/td>\s*<td>0<\/td>\s*<td>\[REPORT_APPROVED_BY\]<\/td>\s*<td>\[REPORT_ISSUE_DATE\]<\/td>\s*<\/tr>/i,
+      assessmentRevisionRows,
+    );
 
   return `${populatedCover}<div class="page-break"></div>${populatedVersionControl}`;
 };

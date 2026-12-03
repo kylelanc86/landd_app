@@ -178,6 +178,15 @@ const leadClearanceSchema = new mongoose.Schema(
 );
 
 leadClearanceSchema.index({ projectId: 1, status: 1 });
+leadClearanceSchema.index(
+  {
+    projectId: 1,
+    status: 1,
+    clearanceDate: 1,
+    leadAbatementContractor: 1,
+  },
+  { name: "leadClearance_open_check" }
+);
 leadClearanceSchema.index({ clearanceDate: 1 });
 leadClearanceSchema.index({ leadRemovalJobId: 1 });
 leadClearanceSchema.index({ projectId: 1, clearanceDate: 1 });

@@ -106,8 +106,7 @@ export async function generateMycometerSurfaceFungiReport({
   const projectID = projectData?.projectID || "Unknown";
   const siteName = projectData?.name || "Unknown";
   const isAuthorised = Boolean(analysisMeta?.reportApprovedBy);
-  // Issue date is set on authorisation and preserved for filenames across revisions.
-  // Only display it once authorised; otherwise show Pending authorisation.
+  // A revised report is a draft until it is authorised again.
   const issueDate = isAuthorised
     ? analysisMeta?.reportIssueDate || null
     : null;
@@ -140,7 +139,7 @@ export async function generateMycometerSurfaceFungiReport({
       reportKey: "Surface Fungi",
       revision,
       approvedBy: analysisMeta?.reportApprovedBy,
-      issueDate: analysisMeta?.reportIssueDate || null,
+      issueDate,
     }),
   );
 

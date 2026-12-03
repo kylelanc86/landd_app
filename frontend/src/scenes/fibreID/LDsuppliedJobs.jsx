@@ -108,6 +108,10 @@ const LDsuppliedJobs = () => {
         return {
           ...row,
           sampleCount: match.sampleCount,
+          analysedSampleCount:
+            typeof match.analysedSampleCount === "number"
+              ? match.analysedSampleCount
+              : row.analysedSampleCount,
           allSamplesAnalysed:
             typeof match.allSamplesAnalysed === "boolean"
               ? match.allSamplesAnalysed
@@ -332,7 +336,19 @@ const LDsuppliedJobs = () => {
     }
   };
 
-  const getLabStatusLabel = (status) => {
+  const getLabStatusLabel = (status, record) => {
+    const total = record?.sampleCount;
+    const analysed = record?.analysedSampleCount;
+    if (
+      status !== "analysis-complete" &&
+      typeof total === "number" &&
+      typeof analysed === "number" &&
+      total > 0 &&
+      analysed > 0 &&
+      analysed < total
+    ) {
+      return `${analysed} of ${total} analysed`;
+    }
     switch (status) {
       case "samples-in-lab":
         return "Samples in lab";
@@ -749,20 +765,20 @@ const LDsuppliedJobs = () => {
         .filter((item) => item.analysisData && item.analysisData.isAnalysed === true)
         .map((item, index) => ({
           itemNumber: index + 1,
-          sampleReference:
-            formatLabReferenceForDisplay(item.labReference) ||
-            `Sample ${index + 1}`,
+          // clientReference holds the L&D sample reference on standalone jobs.
+          sampleReference: item.clientReference || `Sample ${index + 1}`,
           labReference:
             formatLabReferenceForDisplay(item.labReference) ||
             `Sample ${index + 1}`,
-          locationDescription: item.clientReference || item.sampleDescription || "N/A",
-          clientReference: item.clientReference,
+          locationDescription:
+            item.analysisData?.sampleDescription || item.sampleDescription || "N/A",
           analysisData: item.analysisData,
         }));
       const assessmentForReport = {
         _id: fullJob._id,
         projectId: fullJob.projectId,
         jobType: fullJob.jobType,
+        supplyType: fullJob.supplyType || "ld",
         status: fullJob.status,
         analysisDate: fullJob.analysisDate,
         sampleReceiptDate: fullJob.sampleReceiptDate,
@@ -1121,6 +1137,12 @@ const LDsuppliedJobs = () => {
                     const sampleCount = formatSampleCount(assessment);
                     const labStatus = getLabSamplesStatus(assessment);
                     const isAnalysisComplete = labStatus === "analysis-complete";
+                    const labProgressPartial =
+                      !isAnalysisComplete &&
+                      typeof assessment.sampleCount === "number" &&
+                      typeof assessment.analysedSampleCount === "number" &&
+                      assessment.analysedSampleCount > 0 &&
+                      assessment.analysedSampleCount < assessment.sampleCount;
                     const projectClientName = getProjectClientName(
                       assessment.projectId,
                     );
@@ -1177,10 +1199,10 @@ const LDsuppliedJobs = () => {
                             {sampleCount}
                           </Typography>
                         </TableCell>
-<TableCell maxWidth="120px">
+<TableCell>
                         <Chip
-                            label={getLabStatusLabel(labStatus)}
-                            color={getLabStatusColor(labStatus)}
+                            label={getLabStatusLabel(labStatus, assessment)}
+                            color={labProgressPartial ? "warning" : getLabStatusColor(labStatus)}
                             size="small"
                             sx={{ "& .MuiChip-label": { fontWeight: "bold" } }}
                           />

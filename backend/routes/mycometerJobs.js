@@ -931,6 +931,10 @@ router.post(
         (max, meta) => Math.max(max, Number(meta.revision) || 0),
         0
       );
+      const issuedAt = metas.map((meta) => meta.reportIssueDate).find(Boolean) || null;
+      const approvedBy = [...new Set(
+        metas.map((meta) => String(meta.reportApprovedBy || '').trim()).filter(Boolean)
+      )].join(' / ');
       if (!request.informal) {
         archive = await archiveSupersededPdf({
           reportType: 'mycometer',
@@ -942,6 +946,8 @@ router.post(
           revisedBy: req.user._id || req.user.id,
           pdfBuffer: request.pdfBuffer,
           filename: request.filename,
+          issuedAt,
+          approvedBy,
         });
       }
 
@@ -952,6 +958,8 @@ router.post(
         upsertAnalysisMeta(job, type, {
           analysisComplete: false,
           reportApprovedBy: '',
+          reportIssueDate: null,
+          reportReference: '',
           reportViewedAt: null,
           authorisationRequestedBy: null,
           authorisationRequestedByEmail: '',
@@ -1255,8 +1263,7 @@ router.post(
           ? `${req.user.firstName} ${req.user.lastName}`
           : req.user?.email || 'Unknown';
 
-      // First authorisation locks the issue date; later re-authorisations keep it
-      // for stable report references/filenames.
+      // Stamp this version's issue date. A revise clears it so the next version gets its own.
       const reportIssueDate = analysisMeta.reportIssueDate || new Date();
       const projectName = job.projectId?.name || 'Unknown';
       const projectID = job.projectId?.projectID || 'Unknown';

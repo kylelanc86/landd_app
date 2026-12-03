@@ -68,6 +68,8 @@ const CustomDataFields = () => {
     [],
   );
   const [leadSurfaceDescriptions, setLeadSurfaceDescriptions] = useState([]);
+  const [ppe, setPpe] = useState([]);
+  const [equipment, setEquipment] = useState([]);
   const hasAutoSeededLeadSurfaceRef = useRef(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
@@ -80,6 +82,7 @@ const CustomDataFields = () => {
   const [newRecommendationName, setNewRecommendationName] = useState("");
   const [newGlossaryName, setNewGlossaryName] = useState("");
   const [newGlossaryDescription, setNewGlossaryDescription] = useState("");
+  const [newPpeScope, setNewPpeScope] = useState("");
   const [currentTab, setCurrentTab] = useState("");
   const [loading, setLoading] = useState(false);
   const { showSnackbar } = useSnackbar();
@@ -103,6 +106,8 @@ const CustomDataFields = () => {
         glossaryData,
         fibreIdSamplesDescriptionsData,
         leadSurfaceDescriptionsData,
+        ppeData,
+        equipmentData,
       ] = await Promise.all([
         customDataFieldGroupService.getFieldsByType("asbestos_removalist"),
         customDataFieldGroupService.getFieldsByType("location_description"),
@@ -119,6 +124,8 @@ const CustomDataFields = () => {
           "fibre_id_samples_description",
         ),
         customDataFieldGroupService.getFieldsByType("lead_surface_description"),
+        customDataFieldGroupService.getFieldsByType("ppe"),
+        customDataFieldGroupService.getFieldsByType("equipment"),
       ]);
 
       setAsbestosRemovalists(asbestosData || []);
@@ -131,6 +138,8 @@ const CustomDataFields = () => {
       setGlossary(glossaryData || []);
       setFibreIdSamplesDescriptions(fibreIdSamplesDescriptionsData || []);
       setLeadSurfaceDescriptions(leadSurfaceDescriptionsData || []);
+      setPpe(ppeData || []);
+      setEquipment(equipmentData || []);
       // Handle project statuses data which might be an object with activeStatuses and inactiveStatuses
       if (
         projectStatusesData &&
@@ -359,6 +368,18 @@ const CustomDataFields = () => {
             setter: setLeadSurfaceDescriptions,
             title: "Lead Surface Description",
           };
+        case 8:
+          return {
+            data: ppe,
+            setter: setPpe,
+            title: "PPE",
+          };
+        case 9:
+          return {
+            data: equipment,
+            setter: setEquipment,
+            title: "Equipment",
+          };
         default:
           return { data: [], setter: () => {}, title: "" };
       }
@@ -379,6 +400,7 @@ const CustomDataFields = () => {
     setNewRecommendationName(""); // Reset recommendation name on add
     setNewGlossaryName(""); // Reset glossary name on add
     setNewGlossaryDescription(""); // Reset glossary description on add
+    setNewPpeScope("");
     setDialogOpen(true);
   };
 
@@ -403,6 +425,7 @@ const CustomDataFields = () => {
     setNewRecommendationName(item.name || ""); // Set recommendation name on edit
     setNewGlossaryName(currentTab === "Glossary" ? item.name || "" : "");
     setNewGlossaryDescription(currentTab === "Glossary" ? item.text || "" : "");
+    setNewPpeScope(title === "PPE" ? item.ppeScope || "" : "");
     setDialogOpen(true);
   };
 
@@ -422,6 +445,8 @@ const CustomDataFields = () => {
           "Glossary",
           "Fibre ID Samples Descriptions",
           "Lead Surface Description",
+          "PPE",
+          "Equipment",
         ].includes(title)
       ) {
         // Get the current group
@@ -497,6 +522,10 @@ const CustomDataFields = () => {
         return "fibre_id_samples_description";
       case "Lead Surface Description":
         return "lead_surface_description";
+      case "PPE":
+        return "ppe";
+      case "Equipment":
+        return "equipment";
       default:
         return "asbestos_removalist";
     }
@@ -540,6 +569,15 @@ const CustomDataFields = () => {
       return;
     }
 
+    if (
+      currentTab === "PPE" &&
+      newPpeScope !== "Site specific" &&
+      newPpeScope !== "Task specific"
+    ) {
+      showSnackbar("Choose Site specific or Task specific for PPE", "error");
+      return;
+    }
+
     const { data, setter, title } = getCurrentData();
 
     if (editingItem) {
@@ -575,6 +613,10 @@ const CustomDataFields = () => {
           updateData.text = newGlossaryDescription.trim();
         }
 
+        if (title === "PPE") {
+          updateData.ppeScope = newPpeScope;
+        }
+
         // For all custom data field types, update the backend group
         if (
           [
@@ -589,6 +631,8 @@ const CustomDataFields = () => {
             "Glossary",
             "Fibre ID Samples Descriptions",
             "Lead Surface Description",
+            "PPE",
+            "Equipment",
           ].includes(title)
         ) {
           // Get the current group
@@ -648,6 +692,7 @@ const CustomDataFields = () => {
               ...(field.statusColor && { statusColor: field.statusColor }),
               ...(field.asbestosType && { asbestosType: field.asbestosType }),
               ...(field.name && { name: field.name }),
+              ...(field.ppeScope && { ppeScope: field.ppeScope }),
               ...(field.createdBy && { createdBy: field.createdBy }),
             };
 
@@ -741,6 +786,10 @@ const CustomDataFields = () => {
           newItemData.text = newGlossaryDescription.trim();
         }
 
+        if (title === "PPE") {
+          newItemData.ppeScope = newPpeScope;
+        }
+
         // For all custom data field types, add to the backend group
         if (
           [
@@ -755,6 +804,8 @@ const CustomDataFields = () => {
             "Glossary",
             "Fibre ID Samples Descriptions",
             "Lead Surface Description",
+            "PPE",
+            "Equipment",
           ].includes(title)
         ) {
           try {
@@ -825,6 +876,9 @@ const CustomDataFields = () => {
               ...(newItemData.name && {
                 name: newItemData.name,
               }),
+              ...(newItemData.ppeScope && {
+                ppeScope: newItemData.ppeScope,
+              }),
             };
 
             // Clean existing fields to only include necessary properties
@@ -843,6 +897,7 @@ const CustomDataFields = () => {
               ...(field.statusColor && { statusColor: field.statusColor }),
               ...(field.asbestosType && { asbestosType: field.asbestosType }),
               ...(field.name && { name: field.name }),
+              ...(field.ppeScope && { ppeScope: field.ppeScope }),
               ...(field.createdBy && { createdBy: field.createdBy }),
             }));
 
@@ -920,6 +975,7 @@ const CustomDataFields = () => {
     setNewRecommendationName(""); // Reset recommendation name on save
     setNewGlossaryName("");
     setNewGlossaryDescription("");
+    setNewPpeScope("");
   };
 
   const handleDialogClose = () => {
@@ -934,6 +990,7 @@ const CustomDataFields = () => {
     setNewRecommendationName(""); // Reset recommendation name on close
     setNewGlossaryName("");
     setNewGlossaryDescription("");
+    setNewPpeScope("");
   };
 
   const renderTabContent = (data, title) => {
@@ -1007,11 +1064,13 @@ const CustomDataFields = () => {
                   secondary={
                     title === "Materials Descriptions" && item.asbestosType
                       ? `Asbestos Type: ${item.asbestosType}`
-                      : title === "Recommendations" && item.text
-                        ? item.text
-                        : title === "Glossary" && item.text
+                      : title === "PPE" && item.ppeScope
+                        ? item.ppeScope
+                        : title === "Recommendations" && item.text
                           ? item.text
-                          : null
+                          : title === "Glossary" && item.text
+                            ? item.text
+                            : null
                   }
                 />
                 <ListItemSecondaryAction>
@@ -1466,6 +1525,8 @@ const CustomDataFields = () => {
             <Tab label="Glossary" />
             <Tab label="Fibre ID Samples Descriptions" />
             <Tab label="Lead Surface Description" />
+            <Tab label="PPE" />
+            <Tab label="Equipment" />
           </Tabs>
 
           <TabPanel value={tabValue} index={0}>
@@ -1542,6 +1603,14 @@ const CustomDataFields = () => {
               "Lead Surface Description",
             )}
           </TabPanel>
+
+          <TabPanel value={tabValue} index={8}>
+            {renderTabContent(ppe, "PPE")}
+          </TabPanel>
+
+          <TabPanel value={tabValue} index={9}>
+            {renderTabContent(equipment, "Equipment")}
+          </TabPanel>
         </Paper>
 
         {/* Add/Edit Dialog */}
@@ -1595,7 +1664,8 @@ const CustomDataFields = () => {
                 sx={{
                   mb:
                     currentTab === "Legislation" ||
-                    currentTab === "Materials Descriptions"
+                    currentTab === "Materials Descriptions" ||
+                    currentTab === "PPE"
                       ? 2
                       : 0,
                 }}
@@ -1679,6 +1749,25 @@ const CustomDataFields = () => {
                 onChange={(e) => setNewLegislationTitle(e.target.value)}
                 onKeyPress={(e) => e.key === "Enter" && handleSaveItem()}
               />
+            )}
+            {currentTab === "PPE" && (
+              <TextField
+                select
+                margin="dense"
+                label="PPE type"
+                fullWidth
+                variant="outlined"
+                value={newPpeScope}
+                onChange={(e) => setNewPpeScope(e.target.value)}
+                required
+                error={!newPpeScope}
+                helperText={
+                  !newPpeScope ? "Choose Site specific or Task specific" : ""
+                }
+              >
+                <MenuItem value="Site specific">Site specific</MenuItem>
+                <MenuItem value="Task specific">Task specific</MenuItem>
+              </TextField>
             )}
             {currentTab === "Materials Descriptions" && (
               <TextField

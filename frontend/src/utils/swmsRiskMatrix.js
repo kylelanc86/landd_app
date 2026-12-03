@@ -1,32 +1,38 @@
 export const PROBABILITY_OPTIONS = [
-  { value: 1, label: "Rare" },
-  { value: 2, label: "Unlikely" },
-  { value: 3, label: "Possible" },
-  { value: 4, label: "Likely" },
-  { value: 5, label: "Almost Certain" },
+  { value: 1, label: "Almost Certain" },
+  { value: 2, label: "Unusual but Possible" },
+  { value: 3, label: "Remotely Possible" },
+  { value: 4, label: "Not Likely" },
+  { value: 5, label: "Practically Impossible" },
 ];
 
 export const SEVERITY_OPTIONS = [
-  { value: 1, label: "Insignificant" },
-  { value: 2, label: "Minor" },
-  { value: 3, label: "Moderate" },
-  { value: 4, label: "Major" },
-  { value: 5, label: "Catastrophic" },
+  { value: 1, label: "Multiple Fatalities" },
+  { value: 2, label: "Fatality" },
+  { value: 3, label: "Serious Injury" },
+  { value: 4, label: "Casualty Treatment" },
+  { value: 5, label: "First Aid Treatment" },
 ];
 
-// Typical 5×5 SWMS matrix. Row is probability, column is severity.
-const RATINGS = {
-  1: { 1: "Low", 2: "Low", 3: "Medium", 4: "Medium", 5: "High" },
-  2: { 1: "Low", 2: "Medium", 3: "Medium", 4: "High", 5: "High" },
-  3: { 1: "Medium", 2: "Medium", 3: "High", 4: "High", 5: "Extreme" },
-  4: { 1: "Medium", 2: "High", 3: "High", 4: "Extreme", 5: "Extreme" },
-  5: { 1: "High", 2: "High", 3: "Extreme", 4: "Extreme", 5: "Extreme" },
+// Severity is the row, probability is the column. A lower score is a higher risk.
+export const RISK_MATRIX_SCORES = {
+  1: { 1: 1, 2: 2, 3: 4, 4: 7, 5: 11 },
+  2: { 1: 3, 2: 5, 3: 8, 4: 12, 5: 16 },
+  3: { 1: 6, 2: 9, 3: 13, 4: 17, 5: 20 },
+  4: { 1: 10, 2: 14, 3: 18, 4: 21, 5: 23 },
+  5: { 1: 15, 2: 19, 3: 22, 4: 24, 5: 25 },
+};
+
+export const ratingForScore = (score) => {
+  if (score <= 6) return "High";
+  if (score <= 15) return "Medium";
+  return "Low";
 };
 
 export const RATING_COLOURS = {
   Low: { backgroundColor: "#2e7d32", color: "#ffffff" },
   Medium: { backgroundColor: "#f9a825", color: "#1a1a1a" },
-  High: { backgroundColor: "#ef6c00", color: "#ffffff" },
+  High: { backgroundColor: "#c62828", color: "#ffffff" },
   Extreme: { backgroundColor: "#c62828", color: "#ffffff" },
 };
 
@@ -39,12 +45,12 @@ const parseLevel = (value) => {
 export const getSwmsRiskRating = (probability, severity) => {
   const p = parseLevel(probability);
   const s = parseLevel(severity);
-  const rating = p && s ? RATINGS[p][s] : null;
-  if (!rating) return null;
+  const score = p && s ? RISK_MATRIX_SCORES[s][p] : null;
+  if (!score) return null;
   return {
     probability: p,
     severity: s,
-    score: p * s,
-    rating,
+    score,
+    rating: ratingForScore(score),
   };
 };

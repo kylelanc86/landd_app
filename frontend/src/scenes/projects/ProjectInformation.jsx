@@ -47,6 +47,10 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import HealthAndSafetyIcon from "@mui/icons-material/HealthAndSafety";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { projectService, clientService, userService } from "../../services/api";
+import OpenJobsDialog, {
+  getOpenJobsError,
+  isClosingProjectStatus,
+} from "../../components/OpenJobsDialog";
 import ProjectAuditService from "../../services/projectAuditService";
 import { useAuth } from "../../context/AuthContext";
 import { hasPermission } from "../../config/permissions";
@@ -145,6 +149,11 @@ const ProjectInformation = () => {
   // Error dialog state
   const [errorDialogOpen, setErrorDialogOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [openJobsDialog, setOpenJobsDialog] = useState({
+    open: false,
+    targetStatus: "",
+    openJobs: [],
+  });
 
   // Audit trail state
   const [auditTrail, setAuditTrail] = useState([]);
@@ -1500,6 +1509,20 @@ const ProjectInformation = () => {
         }
       }
     } catch (error) {
+      const openJobsError = getOpenJobsError(error);
+      if (openJobsError) {
+        setOpenJobsDialog({
+          open: true,
+          targetStatus: openJobsError.targetStatus || form.status,
+          openJobs: openJobsError.openJobs,
+        });
+        setForm((prev) => ({
+          ...prev,
+          status: originalForm?.status ?? prev.status,
+        }));
+        return;
+      }
+
       const operationEndTime = performance.now();
       const totalOperationTime = operationEndTime - operationStartTime;
       // Determine operation type for error logging (isUpdateOperation may not be in scope if error occurred early)
@@ -1764,8 +1787,21 @@ const ProjectInformation = () => {
             >
               <CircularProgress size={60} />
               <Typography variant="h6" sx={{ mt: 2, color: "text.primary" }}>
-                {isEditMode ? "Updating Project..." : "Creating Project..."}
+                {isClosingProjectStatus(form.status) &&
+                String(form.status || "").trim().toLowerCase() !==
+                  String(originalForm?.status || "").trim().toLowerCase()
+                  ? "Checking open jobs..."
+                  : isEditMode
+                    ? "Updating Project..."
+                    : "Creating Project..."}
               </Typography>
+              {isClosingProjectStatus(form.status) &&
+                String(form.status || "").trim().toLowerCase() !==
+                  String(originalForm?.status || "").trim().toLowerCase() && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                    Reviewing jobs on this project before the status can change.
+                  </Typography>
+                )}
             </Box>
           )}
 
@@ -3066,6 +3102,15 @@ const ProjectInformation = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <OpenJobsDialog
+        open={openJobsDialog.open}
+        targetStatus={openJobsDialog.targetStatus}
+        openJobs={openJobsDialog.openJobs}
+        onClose={() =>
+          setOpenJobsDialog({ open: false, targetStatus: "", openJobs: [] })
+        }
+      />
 
       {/* Error Dialog */}
       <Dialog

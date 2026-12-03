@@ -46,5 +46,15 @@ const leadRemovalJobSchema = new mongoose.Schema(
 
 leadRemovalJobSchema.index({ projectId: 1, status: 1 });
 leadRemovalJobSchema.index({ createdBy: 1 });
+leadRemovalJobSchema.index(
+  {
+    projectId: 1,
+    status: 1,
+    leadAbatementContractor: 1,
+    jurisdiction: 1,
+    createdAt: 1,
+  },
+  { name: "leadRemovalJob_open_check" }
+);
 
 module.exports = mongoose.model("LeadRemovalJob", leadRemovalJobSchema);

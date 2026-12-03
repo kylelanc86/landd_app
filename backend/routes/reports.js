@@ -9,6 +9,7 @@ const Shift = require('../models/Shift');
 const Sample = require('../models/Sample');
 const Invoice = require('../models/Invoice');
 const AsbestosAssessment = require('../models/assessmentTemplates/asbestos/AsbestosAssessment');
+const { alignReusedRevisionIssueDate } = require('../services/reportRevisionService');
 
 const notDeletedAssessmentFilter = {
   $or: [{ deletedAt: null }, { deletedAt: { $exists: false } }],
@@ -266,6 +267,10 @@ router.get('/fibre-id/:projectId', auth, checkPermission(['projects.view']), asy
       ...completedClientSuppliedJobFilter,
     }).populate('projectId');
 
+    for (const job of jobs) {
+      await alignReusedRevisionIssueDate(job);
+    }
+
     const reports = jobs
       .filter((job) => job.status === 'Completed' || hasClientSuppliedReportApproval(job))
       .map((job) => mapClientSuppliedJobToReport(job, 'fibre_id', 'Fibre ID Analysis Report'));
@@ -286,6 +291,10 @@ router.get('/fibre-count/:projectId', auth, checkPermission(['projects.view']), 
       jobType: 'Fibre Count',
       ...completedClientSuppliedJobFilter,
     }).populate('projectId');
+
+    for (const job of jobs) {
+      await alignReusedRevisionIssueDate(job);
+    }
 
     const reports = jobs
       .filter((job) => job.status === 'Completed' || hasClientSuppliedReportApproval(job))

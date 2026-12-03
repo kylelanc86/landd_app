@@ -808,6 +808,8 @@ router.post('/:id/revise-report', auth, checkPermission(['jobs.edit', 'jobs.auth
         revisedBy: req.user._id || req.user.id,
         pdfBuffer: request.pdfBuffer,
         filename: request.filename,
+        issuedAt: shift.reportIssueDate,
+        approvedBy: shift.reportApprovedBy,
       });
     }
 
@@ -818,6 +820,11 @@ router.post('/:id/revise-report', auth, checkPermission(['jobs.edit', 'jobs.auth
     shift.reportApprovedBy = undefined;
     shift.markModified('reportApprovedBy');
     shift.reportViewedAt = null;
+    // A new revision is a draft until it is authorised again.
+    shift.reportIssueDate = undefined;
+    shift.reportReference = undefined;
+    shift.markModified('reportIssueDate');
+    shift.markModified('reportReference');
     if (shift.deletedAt) {
       shift.deletedAt = null;
     }
@@ -825,7 +832,7 @@ router.post('/:id/revise-report', auth, checkPermission(['jobs.edit', 'jobs.auth
     saved = true;
     await Shift.updateOne(
       { _id: shift._id },
-      { $unset: { reportApprovedBy: 1 } },
+      { $unset: { reportApprovedBy: 1, reportIssueDate: 1, reportReference: 1 } },
     );
 
     if (shift.job && (shift.jobModel === 'AsbestosRemovalJob' || !shift.jobModel)) {

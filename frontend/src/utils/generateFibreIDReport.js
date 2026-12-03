@@ -163,10 +163,10 @@ function createPdfTextMeasurer() {
 }
 
 export async function generateFibreIDReport({ assessment, sampleItems, analyst, openInNewTab, returnPdfData = false, returnPdfBundle = false, reportApprovedBy = null, reportIssueDate = null }) {
-  // Detect if this is a client-supplied job (has jobType but no assessorId)
-  const isClientSupplied = assessment?.jobType === "Fibre ID" && !assessment?.assessorId;
-  // Detect if this is an L&D supplied report (has assessorId, not client supplied)
-  const isLDSupplied = !isClientSupplied && assessment?.assessorId;
+  // Assessment-linked L&D reports carry assessorId. Standalone L&D jobs use the
+  // same record shape as client-supplied jobs and are distinguished by supplyType.
+  const isLDSupplied = assessment?.supplyType === "ld" || Boolean(assessment?.assessorId);
+  const isClientSupplied = assessment?.jobType === "Fibre ID" && !isLDSupplied;
 
   // Determine base URL for fonts - use window.location.origin to avoid CORS issues
   // Use window.location.origin to load fonts from the same origin as the app
@@ -205,35 +205,51 @@ pdfMake.fonts = {
 
   const projectID = assessment?.projectId?.projectID || '';
   const siteName = assessment?.projectId?.name || '';
-  const issueDate = reportIssueDate || assessment?.reportIssueDate || null;
+  const approvedByName = reportApprovedBy || assessment?.reportApprovedBy;
+  const isAuthorised = Boolean(approvedByName && String(approvedByName).trim());
+  const storedIssueDate = isAuthorised
+    ? reportIssueDate || assessment?.reportIssueDate || null
+    : null;
+  let issueDate = storedIssueDate;
   const revision = assessment?.revision || 0;
-  const reportReference =
-    toReportReference(assessment?.fibreIdReportReference) ||
-    toReportReference(assessment?.reportReference) ||
-    toReportReference(
-      buildFibreIDFilename({
-        projectId: projectID,
-        siteName,
-        reportIssueDate: issueDate,
-        includeRevision: false,
-        includeExtension: false,
-      }),
-    );
-  const filename = withRevisionAndExtension(reportReference, revision, true);
   const fibreIdRevisionType = assessment?.assessorId
     ? "asbestos_assessment"
     : "fibre_id";
-  const versionControlContent = buildVersionControlContent(
-    await loadVersionControlRows({
-      reportType: fibreIdRevisionType,
-      reportId: assessment?._id,
-      reportKey: fibreIdRevisionType,
-      revision,
-      approvedBy: reportApprovedBy || assessment?.reportApprovedBy,
-      issueDate,
-    }),
-    { pageBreak: false },
-  );
+  const versionRows = await loadVersionControlRows({
+    reportType: fibreIdRevisionType,
+    reportId: assessment?._id,
+    reportKey: fibreIdRevisionType,
+    revision,
+    approvedBy: reportApprovedBy || assessment?.reportApprovedBy,
+    issueDate: storedIssueDate,
+  });
+  const currentVersionDate = versionRows.find((row) => row.number === revision)?.rawDate;
+  if (currentVersionDate) issueDate = currentVersionDate;
+  const reportReference = isAuthorised
+    ? toReportReference(assessment?.fibreIdReportReference) ||
+      toReportReference(assessment?.reportReference) ||
+      toReportReference(
+        buildFibreIDFilename({
+          projectId: projectID,
+          siteName,
+          reportIssueDate: storedIssueDate,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      )
+    : toReportReference(
+        buildFibreIDFilename({
+          projectId: projectID,
+          siteName,
+          reportIssueDate: null,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      );
+  const filename = withRevisionAndExtension(reportReference, revision, true);
+  const versionControlContent = buildVersionControlContent(versionRows, {
+    pageBreak: false,
+  });
 
   // Sort sample items by lab reference (numeric order: Lab1, Lab2, ..., Lab9, Lab10, not text order)
   const sortedSampleItems = [...sampleItems].sort(compareLabReference);

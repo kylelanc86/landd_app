@@ -133,10 +133,145 @@ function healReferredFlags(items) {
   return { items: list, changed };
 }
 
+function isVisuallyAssessedAsbestosContent(asbestosContent) {
+  const s = String(asbestosContent || '').trim();
+  return (
+    s === 'Visually Assessed as Non-Asbestos' ||
+    s === 'Visually Assessed as Non-asbestos' ||
+    s === 'Visually Assessed as Non-ACM' ||
+    s === 'Visually Assessed as Asbestos'
+  );
+}
+
+/** Placeholder ref used while a duplicated sampled item is waiting for a real reference. */
+function isTemporaryDuplicateSampleRef(ref) {
+  return String(ref || '').trim().toUpperCase().startsWith('LD-DUP-');
+}
+
+/** Primary samples that belong on the L&D job. Excludes referred, visually assessed, and temporary duplicate refs. */
+function primaryLabSamples(items) {
+  return getPrimarySampledItems(items, {
+    excludeVisuallyAssessed: (item) => isVisuallyAssessedAsbestosContent(item.asbestosContent),
+  }).filter((item) => !isTemporaryDuplicateSampleRef(item.sampleReference));
+}
+
+function labSampleRefSet(items) {
+  return new Set(
+    primaryLabSamples(items)
+      .map((item) => String(item.sampleReference || '').trim())
+      .filter(Boolean),
+  );
+}
+
+function samplesHaveBeenSent(job) {
+  if (!job || job.noSamplesCollected === true) return false;
+  const jobType = job.jobType || 'asbestos-assessment';
+  if (jobType !== 'asbestos-assessment' && jobType !== 'residential-asbestos') return false;
+  return job.samplesReceivedDate != null || (job.labSamplesStatus != null && job.labSamplesStatus !== '');
+}
+
+function assessmentReportIsAuthorised(job) {
+  const authorisedBy = job?.reportAuthorisedBy;
+  return authorisedBy != null && String(authorisedBy).trim() !== '';
+}
+
+/**
+ * Lab status follows the current primary samples.
+ * Analysis complete only when every current lab sample has been analysed.
+ */
+function noteLabAnalysisProgress(job) {
+  if (!samplesHaveBeenSent(job)) return;
+  const samples = primaryLabSamples(job.items || []);
+  const allAnalysed = samples.every((item) => item.analysisData?.isAnalysed === true);
+  job.labSamplesStatus = allAnalysed ? 'analysis-complete' : 'samples-in-lab';
+  if (allAnalysed && job.status === 'samples-with-lab') {
+    job.status = 'sample-analysis-complete';
+  }
+}
+
+/** Stamp lab samples that are not yet marked as sent. */
+function stampLabSamples(job, when) {
+  const stamp = when ? new Date(when) : new Date();
+  let changed = false;
+  for (const item of primaryLabSamples(job.items || [])) {
+    if (!item.submittedToLabAt) {
+      item.submittedToLabAt = stamp;
+      changed = true;
+    }
+  }
+  if (changed) job.markModified('items');
+  return changed;
+}
+
+/**
+ * After items change on a job whose samples are already with the lab.
+ * previousRefs is the lab sample set from before the mutation.
+ * Clears Fibre ID sign-off when the sample set changes, and drops a finalised
+ * assessment report back so it can be finalised again. Does not wipe other results
+ * and does not return the assessment to in progress.
+ */
+function applyLabSampleSetChange(job, previousRefs) {
+  const nextRefs = labSampleRefSet(job.items || []);
+  const before = previousRefs || new Set();
+  let changed = false;
+  if (before.size !== nextRefs.size) changed = true;
+  if (!changed) {
+    for (const ref of nextRefs) {
+      if (!before.has(ref)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return { changed: false };
+
+  if (assessmentReportIsAuthorised(job)) {
+    const err = new Error(
+      'This assessment report is authorised. Revise the report before adding or removing samples.',
+    );
+    err.statusCode = 403;
+    throw err;
+  }
+
+  if (job.reportApprovedBy) {
+    job.reportApprovedBy = undefined;
+    job.fibreAnalysisReport = undefined;
+    job.markModified('reportApprovedBy');
+    job.markModified('fibreAnalysisReport');
+  }
+
+  if (['report-ready-for-review', 'complete'].includes(job.status)) {
+    job.status = 'sample-analysis-complete';
+  }
+
+  const added = [...nextRefs].filter((ref) => !before.has(ref));
+  if (added.length > 0) {
+    const stamp = new Date();
+    for (const item of primaryLabSamples(job.items || [])) {
+      const ref = String(item.sampleReference || '').trim();
+      if (added.includes(ref) && !item.submittedToLabAt) {
+        item.submittedToLabAt = stamp;
+      }
+    }
+    job.markModified('items');
+  }
+
+  noteLabAnalysisProgress(job);
+  return { changed: true };
+}
+
 module.exports = {
   pickPrimaryAmongDuplicates,
   findPrimarySampledItemForRef,
   isAssessmentItemReferred,
   getPrimarySampledItems,
   healReferredFlags,
+  isVisuallyAssessedAsbestosContent,
+  isTemporaryDuplicateSampleRef,
+  primaryLabSamples,
+  labSampleRefSet,
+  samplesHaveBeenSent,
+  noteLabAnalysisProgress,
+  stampLabSamples,
+  applyLabSampleSetChange,
 };

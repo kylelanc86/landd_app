@@ -81,23 +81,31 @@ export async function generateMycometerAirAllergenReport({
   const projectID = projectData?.projectID || "Unknown";
   const siteName = projectData?.name || "Unknown";
   const isAuthorised = Boolean(analysisMeta?.reportApprovedBy);
-  // Issue date is set on authorisation and preserved for filenames across revisions.
-  // Only display it once authorised; otherwise show Pending authorisation.
+  // A revised report is a draft until it is authorised again.
   const issueDate = isAuthorised
     ? analysisMeta?.reportIssueDate || null
     : null;
   const revision = analysisMeta?.revision || 0;
-  const reportReference =
-    toReportReference(analysisMeta?.reportReference) ||
-    toReportReference(
-      buildMycometerAirAllergenFilename({
-        projectId: projectID,
-        siteName,
-        reportIssueDate: analysisMeta?.reportIssueDate || null,
-        includeRevision: false,
-        includeExtension: false,
-      }),
-    );
+  const reportReference = isAuthorised
+    ? toReportReference(analysisMeta?.reportReference) ||
+      toReportReference(
+        buildMycometerAirAllergenFilename({
+          projectId: projectID,
+          siteName,
+          reportIssueDate: issueDate,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      )
+    : toReportReference(
+        buildMycometerAirAllergenFilename({
+          projectId: projectID,
+          siteName,
+          reportIssueDate: null,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      );
   const filename = withRevisionAndExtension(reportReference, revision, true);
 
   const baseUrl =

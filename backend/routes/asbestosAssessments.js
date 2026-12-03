@@ -30,7 +30,15 @@ const {
   toReportReference,
   isPlaceholderReportReference,
 } = require('../utils/reportFilenames');
-const { healReferredFlags } = require('../utils/asbestosAssessmentItems');
+const {
+  healReferredFlags,
+  labSampleRefSet,
+  samplesHaveBeenSent,
+  noteLabAnalysisProgress,
+  stampLabSamples,
+  applyLabSampleSetChange,
+  primaryLabSamples,
+} = require('../utils/asbestosAssessmentItems');
 const { mapPhotoArrow, applyArrowUpdates } = require('../utils/photoArrows');
 
 /** Clear persisted PDF fields when assessment content changes so the UI shows Generate instead of Download. */
@@ -902,9 +910,36 @@ router.post('/sample-counts', async (req, res) => {
     if (ids.length === 0) return res.json([]);
     const rows = await AsbestosAssessment.aggregate([
       { $match: { _id: { $in: ids } } },
-      { $project: { sampleCount: uniqueSampledItemCountExpression() } },
+      {
+        $project: {
+          items: {
+            $map: {
+              input: { $ifNull: ['$items', []] },
+              as: 'item',
+              in: {
+                _id: '$$item._id',
+                sampleReference: '$$item.sampleReference',
+                asbestosContent: '$$item.asbestosContent',
+                isReferred: '$$item.isReferred',
+                createdAt: '$$item.createdAt',
+                analysisData: { isAnalysed: '$$item.analysisData.isAnalysed' },
+              },
+            },
+          },
+        },
+      },
     ]);
-    res.json(rows.map((row) => ({ _id: row._id, sampleCount: row.sampleCount })));
+    res.json(rows.map((row) => {
+      const samples = primaryLabSamples(row.items || []);
+      const analysedSampleCount = samples.filter(
+        (sample) => sample.analysisData?.isAnalysed === true,
+      ).length;
+      return {
+        _id: row._id,
+        sampleCount: samples.length,
+        analysedSampleCount,
+      };
+    }));
   } catch (err) {
     res.status(500).json({ message: 'Failed to count samples', error: err.message });
   }
@@ -949,10 +984,10 @@ router.get('/:id', async (req, res) => {
     const job = await jobQuery
       .populate({
         path: "projectId",
-        select: "projectID name client",
+        select: "projectID name client projectContact",
         populate: {
           path: "client",
-          select: "name contact1Name contact1Email address"
+          select: "name contact1Name contact1Email address invoiceEmail"
         }
       })
       .populate('assessorId')
@@ -1603,6 +1638,14 @@ router.put('/:id', async (req, res) => {
     
     if (!job) return res.status(404).json({ message: 'Assessment job not found' });
 
+    // First time samples are sent, record that the current lab samples were part of that submission.
+    if (samplesReceivedDate !== undefined && !existingJob.samplesReceivedDate) {
+      const fullForStamp = await AsbestosAssessment.findById(req.params.id);
+      if (fullForStamp && stampLabSamples(fullForStamp, fullForStamp.samplesReceivedDate || new Date())) {
+        await fullForStamp.save();
+      }
+    }
+
     // Assessment report authorisation: notify the user who requested authorisation (separate from Fibre ID approval)
     const assessmentReportWasAuthorised = !!(existing && existing.reportAuthorisedBy);
     const assessmentReportNowAuthorised = !!job.reportAuthorisedBy;
@@ -2002,19 +2045,29 @@ router.post('/:id/items', async (req, res) => {
       job.items = [];
       job.markModified('items');
     }
+    const beforeLabRefs = labSampleRefSet(job.items);
+    const samplesSent = samplesHaveBeenSent(job);
+    // Adding an item before samples go to the lab reopens site works.
+    // Once samples are with the lab, keep the assessment where it is and record the sample-set change instead.
     const resetStatuses = ['site-works-complete', 'samples-with-lab', 'sample-analysis-complete'];
-    if (!isAssessmentReportAuthorised(job) && resetStatuses.includes(job.status)) {
+    if (!samplesSent && !isAssessmentReportAuthorised(job) && resetStatuses.includes(job.status)) {
       job.status = 'in-progress';
     }
     job.items.push(req.body);
     healReferredFlags(job.items);
     job.markModified('items');
+    if (samplesSent) {
+      applyLabSampleSetChange(job, beforeLabRefs);
+    }
     clearAssessmentPdfFields(job);
     await job.save();
     res.status(201).json(job.items[job.items.length - 1]);
   } catch (err) {
     console.error('Error adding assessment item:', err);
     const isValidation = err.name === 'ValidationError';
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
     res.status(isValidation ? 400 : 500).json({
       message: isValidation ? 'Validation failed' : 'Failed to add item',
       error: err.message,
@@ -2076,6 +2129,8 @@ router.put('/:id/items/:itemId', async (req, res) => {
     const item = job.items.id(req.params.itemId);
     if (!item) return res.status(404).json({ message: 'Item not found' });
 
+    const beforeLabRefs = labSampleRefSet(job.items || []);
+    const samplesSent = samplesHaveBeenSent(job);
     const oldSampleRef = item.sampleReference ? String(item.sampleReference).trim() : '';
     Object.assign(item, req.body);
     item.updatedAt = new Date();
@@ -2097,13 +2152,19 @@ router.put('/:id/items/:itemId', async (req, res) => {
       }
     }
 
-    clearAssessmentPdfFields(job);
     // After sample-ref changes, ensure only one primary per shared sample reference
     healReferredFlags(job.items || []);
     job.markModified('items');
+    if (samplesSent) {
+      applyLabSampleSetChange(job, beforeLabRefs);
+    }
+    clearAssessmentPdfFields(job);
     await job.save();
     res.json(item);
   } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
     res.status(400).json({ message: 'Failed to update item', error: err.message });
   }
 });
@@ -2190,7 +2251,7 @@ router.patch('/:id/revise-report', auth, checkPermission('asbestos.edit'), async
   let saved = false;
   try {
     const job = await AsbestosAssessment.findById(req.params.id)
-      .select('jobType status reportAuthorisedBy revision projectId')
+      .select('jobType status reportAuthorisedBy reportAuthorisedAt revision projectId')
       .lean();
     if (!job) return res.status(404).json({ message: 'Assessment job not found' });
 
@@ -2223,6 +2284,8 @@ router.patch('/:id/revise-report', auth, checkPermission('asbestos.edit'), async
         revisedBy: req.user._id || req.user.id,
         pdfBuffer: request.pdfBuffer,
         filename: request.filename,
+        issuedAt: job.reportAuthorisedAt,
+        approvedBy: job.reportAuthorisedBy,
       });
     }
 
@@ -2253,6 +2316,8 @@ router.patch('/:id/revise-report', auth, checkPermission('asbestos.edit'), async
         $set,
         $unset: {
           reportAuthorisedBy: 1,
+          reportAuthorisedAt: 1,
+          reportReference: 1,
           authorisationRequestedBy: 1,
           authorisationRequestedByEmail: 1,
           pdfBuffer: 1,
@@ -2345,13 +2410,23 @@ router.delete('/:id/items/:itemId', async (req, res) => {
     if (!job) return res.status(404).json({ message: 'Assessment job not found' });
     const item = job.items.id(req.params.itemId);
     if (!item) return res.status(404).json({ message: 'Item not found' });
+    const beforeLabRefs = labSampleRefSet(job.items || []);
+    const samplesSent = samplesHaveBeenSent(job);
     // Use pull() to remove subdocument from array (recommended for Mongoose)
     job.items.pull(req.params.itemId);
+    healReferredFlags(job.items || []);
+    job.markModified('items');
+    if (samplesSent) {
+      applyLabSampleSetChange(job, beforeLabRefs);
+    }
     clearAssessmentPdfFields(job);
     await job.save();
     res.json({ message: 'Item deleted' });
   } catch (err) {
     console.error('Error deleting item:', err);
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ message: err.message });
+    }
     res.status(400).json({ message: 'Failed to delete item', error: err.message });
   }
 });
@@ -3018,15 +3093,8 @@ router.put('/:id/items/:itemNumber/analysis', async (req, res) => {
     // Update the item's updatedAt timestamp
     assessment.items[itemIndex].updatedAt = new Date();
     
-    // Check if all items are analysed to update assessment status and LD supplied lab status.
-    // Lab completion must not walk an authorised assessment back to in progress.
-    const allItemsAnalysed = assessment.items.every(item => item.analysisData?.isAnalysed);
-    if (allItemsAnalysed) {
-      assessment.labSamplesStatus = 'analysis-complete';
-      if (assessment.status === 'samples-with-lab') {
-        assessment.status = 'sample-analysis-complete';
-      }
-    }
+    // Lab completion follows the current primary samples, not referred or visually assessed rows.
+    noteLabAnalysisProgress(assessment);
 
     // If fibre ID report was previously approved, editing analysis data invalidates that approval — require re-approval.
     // Preserve first reportIssueDate / fibreIdReportReference for stable filenames across revisions.

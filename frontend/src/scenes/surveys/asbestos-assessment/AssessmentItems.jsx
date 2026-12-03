@@ -93,6 +93,11 @@ import {
   isAssessmentItemReferred,
   getPrimarySampledItems,
   findPrimarySampledItemForRef,
+  healReferredFlags,
+  primaryLabSamples,
+  labSampleRefSet,
+  assessmentSamplesAreWithLab,
+  copyItemsForLabDiff,
 } from "../../../utils/asbestosAssessmentItems";
 
 /** MongoDB ObjectId string — photo APIs only work with persisted item photos. */
@@ -192,6 +197,134 @@ const getEffectiveAsbestosDisplayForItem = (item, items) => {
   if (asbestosOnly.length === 0) return "No Asbestos Detected";
   return asbestosOnly.join(", ");
 };
+
+function describeLabSampleImpact({
+  items,
+  assessment,
+  editingItem,
+  itemData,
+  deleteItem,
+}) {
+  if (!assessmentSamplesAreWithLab(assessment)) return null;
+  const beforeItems = copyItemsForLabDiff(items);
+  let afterItems;
+  if (deleteItem) {
+    afterItems = beforeItems.filter(
+      (item) => String(item._id) !== String(deleteItem._id),
+    );
+  } else if (editingItem) {
+    afterItems = beforeItems.map((item) =>
+      String(item._id) === String(editingItem._id)
+        ? { ...item, ...itemData }
+        : item,
+    );
+    const oldRef = String(editingItem.sampleReference || "").trim();
+    const newRef = String(itemData?.sampleReference || "").trim();
+    if (oldRef && newRef && oldRef !== newRef) {
+      afterItems = afterItems.map((item) =>
+        String(item.sampleReference || "").trim() === oldRef
+          ? { ...item, sampleReference: itemData.sampleReference }
+          : item,
+      );
+    }
+  } else {
+    afterItems = [...beforeItems, { ...(itemData || {}) }];
+  }
+  healReferredFlags(afterItems);
+  const before = labSampleRefSet(beforeItems);
+  const after = labSampleRefSet(afterItems);
+  const added = [...after].filter((ref) => !before.has(ref)).sort();
+  const removed = [...before].filter((ref) => !after.has(ref)).sort();
+
+  if (added.length === 0 && removed.length === 0) {
+    if (!deleteItem) return null;
+    const ref = String(deleteItem.sampleReference || "").trim();
+    if (!ref || !before.has(ref)) return null;
+    const others = (items || []).filter(
+      (item) =>
+        String(item._id) !== String(deleteItem._id) &&
+        String(item.sampleReference || "").trim() === ref,
+    );
+    if (others.length === 0) return null;
+    return {
+      changed: false,
+      staysNote: `${others.length} other location${others.length === 1 ? "" : "s"} still use ${ref}, so this sample stays in the lab.`,
+    };
+  }
+
+  const paragraphs = [];
+  const receivedDate = assessment?.samplesReceivedDate
+    ? new Date(assessment.samplesReceivedDate)
+    : null;
+  const receivedLabel =
+    receivedDate && !Number.isNaN(receivedDate.getTime())
+      ? format(receivedDate, "d MMM yyyy")
+      : null;
+  paragraphs.push(
+    receivedLabel
+      ? `Samples were sent to the lab on ${receivedLabel}.`
+      : "Samples for this assessment are already with the lab.",
+  );
+  if (added.length && !removed.length) {
+    paragraphs.push(
+      `${added.join(", ")} will be sent to the lab. Results already recorded on the other samples will be kept.`,
+    );
+  } else if (removed.length && !added.length) {
+    paragraphs.push(
+      `${removed.join(", ")} will be removed from the lab job.`,
+    );
+    if (deleteItem) {
+      const analysedNotes = primaryLabSamples(items)
+        .filter(
+          (sample) =>
+            removed.includes(String(sample.sampleReference || "").trim()) &&
+            sample.analysisData?.isAnalysed === true,
+        )
+        .map((sample) => {
+          const ref = String(sample.sampleReference || "").trim();
+          const result = String(sample.analysisData?.finalResult || "").trim();
+          return result
+            ? `${ref} is analysed (${result}). That result will be deleted.`
+            : `${ref} is analysed. That result will be deleted.`;
+        });
+      if (analysedNotes.length) paragraphs.push(analysedNotes.join(" "));
+    }
+  } else {
+    paragraphs.push(
+      `The lab samples will change: ${removed.join(", ")} removed, ${added.join(", ")} added. Results on samples that stay will be kept.`,
+    );
+  }
+
+  const fibreAuthorised =
+    assessment?.reportApprovedBy != null &&
+    String(assessment.reportApprovedBy).trim() !== "";
+  if (fibreAuthorised) {
+    paragraphs.push("The Fibre ID report will need to be authorised again.");
+  }
+  if (
+    assessment?.status === "report-ready-for-review" ||
+    assessment?.status === "complete"
+  ) {
+    paragraphs.push(
+      "The assessment report will need to be finalised again before it can be authorised.",
+    );
+  }
+
+  const title =
+    added.length && !removed.length
+      ? "Send this sample to the lab"
+      : removed.length && !added.length
+        ? "Remove this sample from the lab"
+        : "Update the lab samples";
+  const confirmLabel =
+    added.length && !removed.length
+      ? "Add and send this sample"
+      : removed.length && !added.length
+        ? "Remove sample"
+        : "Update lab samples";
+  const confirmColor = removed.length && !added.length ? "error" : "primary";
+  return { changed: true, title, paragraphs, confirmLabel, confirmColor };
+}
 
 const isVisuallyAssessedContent = (ac) => {
   const s = (ac || "").trim();
@@ -463,6 +596,7 @@ const AssessmentItems = () => {
   });
 
   const [deleteConfirmDialogOpen, setDeleteConfirmDialogOpen] = useState(false);
+  const [labSamplePrompt, setLabSamplePrompt] = useState(null);
   const [itemToDelete, setItemToDelete] = useState(null);
   const [duplicateConfirmDialogOpen, setDuplicateConfirmDialogOpen] =
     useState(false);
@@ -778,7 +912,7 @@ const AssessmentItems = () => {
       .sort();
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e, options = {}) => {
     e.preventDefault();
     if (isReportLocked) return;
 
@@ -908,6 +1042,22 @@ const AssessmentItems = () => {
         notes: form.notes || "",
       };
 
+      if (!options.labSampleConfirmed) {
+        const impact = describeLabSampleImpact({
+          items,
+          assessment,
+          editingItem,
+          itemData,
+        });
+        if (impact?.changed) {
+          setLabSamplePrompt({
+            ...impact,
+            run: () => handleSubmit(e, { labSampleConfirmed: true }),
+          });
+          return;
+        }
+      }
+
       if (editingItem) {
         await asbestosAssessmentService.updateItem(
           id,
@@ -941,7 +1091,10 @@ const AssessmentItems = () => {
       }
     } catch (err) {
       console.error("Error saving item:", err);
-      showSnackbar("Failed to save item", "error");
+      showSnackbar(
+        err.response?.data?.message || "Failed to save item",
+        "error",
+      );
     }
   };
 
@@ -1177,7 +1330,10 @@ const AssessmentItems = () => {
       await fetchData();
     } catch (err) {
       console.error("Error deleting item:", err);
-      showSnackbar("Failed to delete item", "error");
+      showSnackbar(
+        err.response?.data?.message || "Failed to delete item",
+        "error",
+      );
     } finally {
       setDeleteConfirmDialogOpen(false);
       setItemToDelete(null);
@@ -1681,6 +1837,14 @@ const AssessmentItems = () => {
     (assessment?.samplesReceivedDate != null ||
       (assessment?.labSamplesStatus != null &&
         assessment.labSamplesStatus !== ""));
+  const deleteLabImpact =
+    deleteConfirmDialogOpen && itemToDelete
+      ? describeLabSampleImpact({
+          items,
+          assessment,
+          deleteItem: itemToDelete,
+        })
+      : null;
   const ldSuppliedJobAuthorised = (() => {
     const approved = assessment?.reportApprovedBy;
     const authorised = approved != null && String(approved).trim() !== "";
@@ -4587,6 +4751,38 @@ const AssessmentItems = () => {
           </DialogActions>
         </Dialog>
 
+        <Dialog
+          open={Boolean(labSamplePrompt)}
+          onClose={() => setLabSamplePrompt(null)}
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle>{labSamplePrompt?.title}</DialogTitle>
+          <DialogContent>
+            {(labSamplePrompt?.paragraphs || []).map((paragraph) => (
+              <Typography key={paragraph} variant="body1" sx={{ mb: 1.5 }}>
+                {paragraph}
+              </Typography>
+            ))}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2 }}>
+            <Button onClick={() => setLabSamplePrompt(null)} variant="outlined">
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                const run = labSamplePrompt?.run;
+                setLabSamplePrompt(null);
+                if (run) run();
+              }}
+              variant="contained"
+              color={labSamplePrompt?.confirmColor || "primary"}
+            >
+              {labSamplePrompt?.confirmLabel || "Continue"}
+            </Button>
+          </DialogActions>
+        </Dialog>
+
         {/* Delete Confirmation Dialog */}
         <Dialog
           open={deleteConfirmDialogOpen}
@@ -4626,14 +4822,27 @@ const AssessmentItems = () => {
               <DeleteIcon sx={{ fontSize: 20 }} />
             </Box>
             <Typography variant="h5" component="div" sx={{ fontWeight: 600 }}>
-              Delete Item
+              {deleteLabImpact?.changed ? deleteLabImpact.title : "Delete Item"}
             </Typography>
           </DialogTitle>
           <DialogContent sx={{ px: 3, pt: 3, pb: 1, border: "none" }}>
-            <Typography variant="body1" sx={{ color: "text.primary" }}>
-              Are you sure you want to delete this assessment item? This action
-              cannot be undone.
-            </Typography>
+            {deleteLabImpact?.changed ? (
+              deleteLabImpact.paragraphs.map((paragraph) => (
+                <Typography
+                  key={paragraph}
+                  variant="body1"
+                  sx={{ color: "text.primary", mb: 1.5 }}
+                >
+                  {paragraph}
+                </Typography>
+              ))
+            ) : (
+              <Typography variant="body1" sx={{ color: "text.primary" }}>
+                Are you sure you want to delete this assessment item? This action
+                cannot be undone.
+                {deleteLabImpact?.staysNote ? ` ${deleteLabImpact.staysNote}` : ""}
+              </Typography>
+            )}
             {itemToDelete && (
               <Box sx={{ mt: 2, p: 2, bgcolor: "grey.50", borderRadius: 1 }}>
                 <Typography
@@ -4677,7 +4886,7 @@ const AssessmentItems = () => {
                 fontWeight: 500,
               }}
             >
-              Delete Item
+              {deleteLabImpact?.changed ? deleteLabImpact.confirmLabel : "Delete Item"}
             </Button>
           </DialogActions>
         </Dialog>

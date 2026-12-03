@@ -64,6 +64,8 @@ const AssessmentItemSchema = new mongoose.Schema({
   }],
   recommendationActions: { type: String },
   readyForAnalysis: { type: Boolean, default: false },
+  /** When this sample was included in a lab submission. Additional samples are stamped when they are sent. */
+  submittedToLabAt: { type: Date },
 
   // Lead assessment item fields
   paintColour: { type: String },
@@ -422,6 +424,22 @@ AsbestosAssessmentSchema.index(
     _id: 1,
   },
   { name: 'asbestosAssessment_jobs_table' },
+);
+
+// Covered by the project close check. Keeps items, photos, and pdfBuffer off disk.
+AsbestosAssessmentSchema.index(
+  {
+    projectId: 1,
+    deletedAt: 1,
+    archived: 1,
+    status: 1,
+    reportAuthorisedBy: 1,
+    jobType: 1,
+    assessmentDate: 1,
+    LAA: 1,
+    state: 1,
+  },
+  { name: 'asbestosAssessment_open_check' },
 );
 
 module.exports = mongoose.model('AsbestosAssessment', AsbestosAssessmentSchema); 

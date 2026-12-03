@@ -54,7 +54,20 @@ const swmsCategorySchema = new mongoose.Schema({
     trim: true,
     maxlength: 200,
   },
+  hazardTypes: {
+    type: [String],
+    default: [],
+  },
+  // Kept in sync with hazardTypes so older records still load.
   workTypes: {
+    type: [String],
+    default: [],
+  },
+  highRiskActivities: {
+    type: [String],
+    default: [],
+  },
+  ppe: {
     type: [String],
     default: [],
   },

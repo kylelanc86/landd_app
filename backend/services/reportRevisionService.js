@@ -8,6 +8,7 @@ const User = require('../models/User');
 const Project = require('../models/Project');
 const AsbestosClearance = require('../models/clearanceTemplates/asbestos/AsbestosClearance');
 const LeadClearance = require('../models/clearanceTemplates/lead/LeadClearance');
+const { formatDateSydney } = require('../utils/dateUtils');
 const { sendMail } = require('./mailer');
 const { getFrontendUrl } = require('./reportAuthorisationNotificationService');
 const { buildContentDispositionAttachment } = require('../utils/contentDisposition');
@@ -117,6 +118,23 @@ function decodePdf(value) {
   return buffer;
 }
 
+function issueDateFromFilename(filename) {
+  const match = String(filename || '').match(/(?:\(|_)(\d{4})(\d{2})(\d{2})(?:\)|_)/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return new Date(Date.UTC(year, month - 1, day, 2, 0, 0));
+}
+
+function validDate(value) {
+  if (!value) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date;
+}
+
 function safePdfFilename(filename, fallback) {
   const base = path.basename(String(filename || fallback || 'report.pdf'));
   const cleaned = base.replace(/[^A-Za-z0-9._ -]/g, '_').trim() || 'report.pdf';
@@ -134,6 +152,8 @@ async function archiveSupersededPdf({
   revisedBy,
   pdfBuffer,
   filename,
+  issuedAt,
+  approvedBy,
 }) {
   const supersededRevision = Number(currentRevision) || 0;
   const revisionNumber = supersededRevision + 1;
@@ -171,6 +191,8 @@ async function archiveSupersededPdf({
       reason,
       revisedBy,
       revisedAt: new Date(),
+      issuedAt: validDate(issuedAt),
+      approvedBy: String(approvedBy || '').trim() || undefined,
       pdfFilename,
       pdfRelativePath,
       pdfSize: pdfBuffer.length,
@@ -309,6 +331,60 @@ View project reports: ${viewUrl}`;
   }
 }
 
+function sameInstant(left, right) {
+  const a = new Date(left).getTime();
+  const b = new Date(right).getTime();
+  return Number.isFinite(a) && a === b;
+}
+
+/**
+ * Fibre ID / Fibre Count revisions stored the previous version's issue date on
+ * the job. When this revision was opened later, that later timestamp is the
+ * date the version-control page should show until a fresh authorisation stamps one.
+ * Returns the replacement date, or null when the stored date is already distinct.
+ */
+async function reusedRevisionIssueDate({
+  reportType,
+  reportId,
+  reportKey,
+  revision,
+  issueDate,
+}) {
+  const current = Number(revision) || 0;
+  if (current < 1 || !issueDate) return null;
+  if (reportType !== 'fibre_id' && reportType !== 'fibre_count') return null;
+  const entry = await ReportRevision.findOne({
+    reportType,
+    reportId,
+    reportKey: reportKey || reportType,
+    revisionNumber: current,
+  })
+    .select('issuedAt revisedAt')
+    .lean();
+  if (!entry?.issuedAt || !entry.revisedAt) return null;
+  const openedAt = new Date(entry.revisedAt).getTime();
+  const previousAt = new Date(entry.issuedAt).getTime();
+  if (!Number.isFinite(openedAt) || !(openedAt > previousAt)) return null;
+  if (!sameInstant(issueDate, entry.issuedAt)) return null;
+  return entry.revisedAt;
+}
+
+async function alignReusedRevisionIssueDate(job) {
+  if (!job?.reportApprovedBy || !String(job.reportApprovedBy).trim()) return false;
+  const reportType = job.jobType === 'Fibre Count' ? 'fibre_count' : 'fibre_id';
+  const replacement = await reusedRevisionIssueDate({
+    reportType,
+    reportId: job._id,
+    reportKey: reportType,
+    revision: job.revision,
+    issueDate: job.reportIssueDate,
+  });
+  if (!replacement) return false;
+  job.reportIssueDate = replacement;
+  if (typeof job.save === 'function') await job.save();
+  return true;
+}
+
 function mapEntry(entry, legacy) {
   const revisedBy = entry.revisedBy;
   const revisedByName = revisedBy && typeof revisedBy === 'object'
@@ -321,6 +397,8 @@ function mapEntry(entry, legacy) {
     reason: entry.reason,
     revisedByName,
     revisedAt: entry.revisedAt,
+    issuedAt: entry.issuedAt || issueDateFromFilename(entry.pdfFilename) || null,
+    approvedBy: String(entry.approvedBy || '').trim() || '',
     hasPdf: !legacy && Boolean(entry.pdfRelativePath),
     legacy: Boolean(legacy),
     pdfFilename: legacy ? null : entry.pdfFilename,
@@ -371,6 +449,63 @@ async function listHistory({ reportType, reportId, reportKey }) {
   return entries;
 }
 
+/**
+ * Revision-history table rows.
+ * Each superseded version keeps the issue date and approver recorded when it was replaced.
+ * The current row uses the live issue date and approver only while that version is authorised.
+ * currentApprovedByHtml is inserted as-is so callers can pass a styled placeholder.
+ */
+async function buildRevisionHistoryRows({
+  reportType,
+  reportId,
+  reportKey,
+  currentRevision = 0,
+  currentIssueDate = null,
+  currentApprovedByHtml = '—',
+  isAuthorised = false,
+}) {
+  let entries = [];
+  try {
+    if (reportType && reportId) {
+      entries = await listHistory({ reportType, reportId, reportKey });
+    }
+  } catch (err) {
+    console.error('Revision history rows could not be loaded:', err);
+  }
+
+  const current = Math.max(0, Number(currentRevision) || 0);
+  const byNumber = new Map(
+    entries.map((entry) => [Number(entry.revisionNumber), entry]),
+  );
+  const issuedAtBySuperseded = new Map();
+  const approvedByBySuperseded = new Map();
+  entries.forEach((entry) => {
+    const superseded = Number(entry.supersededRevision);
+    if (!Number.isFinite(superseded)) return;
+    if (entry.issuedAt) issuedAtBySuperseded.set(superseded, entry.issuedAt);
+    if (entry.approvedBy) approvedByBySuperseded.set(superseded, entry.approvedBy);
+  });
+
+  const rows = [];
+  for (let number = 0; number <= current; number += 1) {
+    const opened = byNumber.get(number);
+    const isCurrent = number === current;
+    const reason = number === 0 ? 'Original issue' : (opened?.reason || '—');
+    const storedApprover = approvedByBySuperseded.get(number);
+    const approvedBy = isCurrent
+      ? currentApprovedByHtml
+      : (storedApprover ? escapeHtml(storedApprover) : '—');
+    const dateValue = isCurrent
+      ? (isAuthorised ? currentIssueDate : null)
+      : issuedAtBySuperseded.get(number);
+    const dateText = dateValue ? (formatDateSydney(dateValue) || '—') : '—';
+    rows.push(
+      `<tr><td>${escapeHtml(reason)}</td><td>${number}</td><td>${approvedBy}</td><td>${escapeHtml(dateText)}</td></tr>`,
+    );
+  }
+  return rows.join('');
+}
+
 async function streamRevisionPdf(id, res) {
   if (!mongoose.Types.ObjectId.isValid(id)) {
     return res.status(404).json({ message: 'Revision PDF not found' });
@@ -411,5 +546,8 @@ module.exports = {
   sendRevisionError,
   notifyEmployeeRevision,
   listHistory,
+  buildRevisionHistoryRows,
   streamRevisionPdf,
+  reusedRevisionIssueDate,
+  alignReusedRevisionIssueDate,
 };

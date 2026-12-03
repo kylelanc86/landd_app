@@ -13,7 +13,7 @@ const CustomDataFieldGroupSchema = new mongoose.Schema({
   type: {
     type: String,
     required: true,
-    enum: ['asbestos_removalist', 'location_description', 'materials_description', 'materials_description_non_acm', 'room_area', 'legislation', 'project_status', 'recommendation', 'glossary', 'fibre_id_samples_description', 'lead_surface_description'],
+    enum: ['asbestos_removalist', 'location_description', 'materials_description', 'materials_description_non_acm', 'room_area', 'legislation', 'project_status', 'recommendation', 'glossary', 'fibre_id_samples_description', 'lead_surface_description', 'ppe', 'equipment'],
     index: true
   },
   fields: [{
@@ -55,6 +55,12 @@ const CustomDataFieldGroupSchema = new mongoose.Schema({
     name: {
       type: String,
       trim: true
+    },
+    // For PPE
+    ppeScope: {
+      type: String,
+      trim: true,
+      enum: ['Site specific', 'Task specific']
     },
     // Metadata
     order: {
@@ -173,7 +179,8 @@ CustomDataFieldGroupSchema.statics.getFieldsByType = async function(type) {
         legislationTitle: field.legislationTitle,
         jurisdiction: field.jurisdiction,
         asbestosType: field.asbestosType,
-        name: field.name
+        name: field.name,
+        ppeScope: field.ppeScope
       }));
   } catch (error) {
     console.error(`Error getting fields for type ${type}:`, error);

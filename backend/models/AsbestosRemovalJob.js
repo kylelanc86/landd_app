@@ -114,6 +114,19 @@ asbestosRemovalJobSchema.pre("save", function (next) {
 // Index for better query performance
 asbestosRemovalJobSchema.index({ projectId: 1, status: 1 });
 asbestosRemovalJobSchema.index({ createdBy: 1 });
+// Covered by the project close check so removal jobs are not loaded in full.
+asbestosRemovalJobSchema.index(
+  {
+    projectId: 1,
+    status: 1,
+    asbestosRemovalist: 1,
+    jobType: 1,
+    airMonitoring: 1,
+    clearance: 1,
+    createdAt: 1,
+  },
+  { name: "asbestosRemovalJob_open_check" }
+);
 
 module.exports = mongoose.model("AsbestosRemovalJob", asbestosRemovalJobSchema);
 module.exports.deriveJobType = deriveJobType;

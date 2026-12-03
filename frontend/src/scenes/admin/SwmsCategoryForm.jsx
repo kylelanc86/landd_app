@@ -3,8 +3,10 @@ import {
   Box,
   Breadcrumbs,
   Button,
+  Checkbox,
   Chip,
   Collapse,
+  FormControlLabel,
   IconButton,
   Link,
   MenuItem,
@@ -28,7 +30,12 @@ import {
 } from "@mui/icons-material";
 import { useNavigate, useParams } from "react-router-dom";
 import { useSnackbar } from "../../context/SnackbarContext";
-import { CATEGORIES } from "../../data/formOptions";
+import {
+  HAZARD_TYPES,
+  HIGH_RISK_ACTIVITIES,
+  REQUIRED_PPE,
+  TASK_SPECIFIC_PPE,
+} from "../../data/swmsOptions";
 import swmsCategoryService from "../../services/swmsCategoryService";
 import {
   PROBABILITY_OPTIONS,
@@ -80,63 +87,161 @@ const itemHasContent = (item) =>
   );
 
 const itemTextFieldSx = {
+  "& .MuiOutlinedInput-root": {
+    padding: "6px 8px",
+    fontSize: "0.75rem",
+    lineHeight: 1.35,
+  },
   "& .MuiInputBase-input": {
     fontSize: "0.75rem",
     lineHeight: 1.35,
+    padding: 0,
+  },
+};
+
+const riskSelectSx = {
+  minWidth: 0,
+  "& .MuiSelect-select": {
+    fontSize: "0.75rem",
+    lineHeight: 1.3,
+    py: "5px",
+    pl: "8px",
+    pr: "22px !important",
   },
 };
 
 const levelOptions = (options) => [
-  <MenuItem key="none" value="">
-    Select
+  <MenuItem key="none" value="" sx={{ fontSize: "0.75rem", minHeight: 32 }}>
+    Clear
   </MenuItem>,
   ...options.map((option) => (
-    <MenuItem key={option.value} value={String(option.value)}>
-      {option.value} - {option.label}
+    <MenuItem
+      key={option.value}
+      value={String(option.value)}
+      sx={{ fontSize: "0.75rem", minHeight: 32 }}
+    >
+      {option.value} {option.label}
     </MenuItem>
   )),
 ];
 
+const toggleValue = (current, value) =>
+  current.includes(value)
+    ? current.filter((item) => item !== value)
+    : [...current, value];
+
+const OptionChecklist = ({ options, selected, onToggle }) => (
+  <Box sx={{ display: "flex", flexDirection: "column" }}>
+    {options.map((option) => (
+      <FormControlLabel
+        key={option}
+        sx={{ alignItems: "flex-start", ml: 0, mr: 0, py: 0.25 }}
+        control={
+          <Checkbox
+            size="small"
+            checked={selected.includes(option)}
+            onChange={() => onToggle(option)}
+            sx={{ pt: 0.25 }}
+          />
+        }
+        label={
+          <Typography variant="body2" sx={{ pt: 0.4 }}>
+            {option}
+          </Typography>
+        }
+      />
+    ))}
+  </Box>
+);
+
+const RiskSelect = ({ label, shortLabel, value, options, onChange }) => (
+  <TextField
+    select
+    size="small"
+    fullWidth
+    value={value}
+    onChange={(event) => onChange(event.target.value)}
+    aria-label={label}
+    sx={riskSelectSx}
+    SelectProps={{
+      displayEmpty: true,
+      renderValue: (selected) => (
+        <Box
+          component="span"
+          sx={{ color: selected ? "text.primary" : "text.secondary", fontSize: "0.75rem" }}
+        >
+          {selected ? `${shortLabel} ${selected}` : shortLabel}
+        </Box>
+      ),
+    }}
+    inputProps={{ "aria-label": label }}
+  >
+    {levelOptions(options)}
+  </TextField>
+);
+
 const RiskInputs = ({ probability, severity, onChange }) => {
   const result = getSwmsRiskRating(probability, severity);
+  const colours = result ? RATING_COLOURS[result.rating] : null;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 180 }}>
-      <TextField
-        select
-        size="small"
-        label="Probability"
-        value={probability}
-        onChange={(event) => onChange({ probability: event.target.value })}
-      >
-        {levelOptions(PROBABILITY_OPTIONS)}
-      </TextField>
-      <TextField
-        select
-        size="small"
-        label="Severity"
-        value={severity}
-        onChange={(event) => onChange({ severity: event.target.value })}
-      >
-        {levelOptions(SEVERITY_OPTIONS)}
-      </TextField>
-      {result ? (
-        <Chip
-          size="small"
-          label={`${result.rating} (${result.score})`}
-          sx={{
-            ...RATING_COLOURS[result.rating],
-            fontWeight: 700,
-            alignSelf: "flex-start",
-          }}
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, minWidth: 0 }}>
+      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.5 }}>
+        <RiskSelect
+          label="Probability"
+          shortLabel="P"
+          value={probability}
+          options={PROBABILITY_OPTIONS}
+          onChange={(next) => onChange({ probability: next })}
         />
+        <RiskSelect
+          label="Severity"
+          shortLabel="S"
+          value={severity}
+          options={SEVERITY_OPTIONS}
+          onChange={(next) => onChange({ severity: next })}
+        />
+      </Box>
+      {result ? (
+        <Box
+          sx={{
+            textAlign: "center",
+            fontSize: "0.7rem",
+            fontWeight: 700,
+            lineHeight: 1.3,
+            py: 0.25,
+            borderRadius: "4px",
+            backgroundColor: colours.backgroundColor,
+            color: colours.color,
+          }}
+        >
+          {result.rating} · {result.score}
+        </Box>
       ) : (
-        <Typography variant="caption" color="text.secondary">
-          Rating appears after both are selected
+        <Typography sx={{ fontSize: "0.65rem", lineHeight: 1.2, color: "text.secondary" }}>
+          Set both
         </Typography>
       )}
     </Box>
   );
+};
+
+const matrixCellSx = (rating) => {
+  const colours = RATING_COLOURS[rating];
+  return {
+    backgroundColor: `${colours.backgroundColor} !important`,
+    color: `${colours.color} !important`,
+    textAlign: "center",
+    fontWeight: 700,
+    fontSize: "0.75rem",
+    lineHeight: 1.25,
+    border: "3px solid #ffffff !important",
+    py: 1,
+    px: 0.5,
+    "&:hover": {
+      backgroundColor: `${colours.backgroundColor} !important`,
+    },
+  };
 };
 
 const SwmsCategoryForm = () => {
@@ -145,7 +250,9 @@ const SwmsCategoryForm = () => {
   const navigate = useNavigate();
   const { showSnackbar } = useSnackbar();
   const [name, setName] = useState("");
-  const [workTypes, setWorkTypes] = useState([]);
+  const [hazardTypes, setHazardTypes] = useState([]);
+  const [highRiskActivities, setHighRiskActivities] = useState([]);
+  const [ppe, setPpe] = useState([]);
   const [items, setItems] = useState([newItem()]);
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
@@ -162,7 +269,12 @@ const SwmsCategoryForm = () => {
         if (!active) return;
         const category = response.data;
         setName(category.name || "");
-        setWorkTypes(category.workTypes || []);
+        const stored = category.hazardTypes?.length
+          ? category.hazardTypes
+          : category.workTypes || [];
+        setHazardTypes(stored.filter((value) => HAZARD_TYPES.includes(value)));
+        setHighRiskActivities(category.highRiskActivities || []);
+        setPpe(category.ppe || []);
         setItems(
           category.items?.length ? category.items.map(itemFromApi) : [newItem()]
         );
@@ -199,14 +311,16 @@ const SwmsCategoryForm = () => {
       showSnackbar("Category name is required", "warning");
       return;
     }
-    if (workTypes.length === 0) {
-      showSnackbar("Select at least one work type", "warning");
+    if (hazardTypes.length === 0) {
+      showSnackbar("Select at least one hazard type", "warning");
       return;
     }
 
     const payload = {
       name: trimmedName,
-      workTypes,
+      hazardTypes,
+      highRiskActivities,
+      ppe,
       items: items.filter(itemHasContent).map((item) => ({
         procedure: item.procedure.trim(),
         hazard: item.hazard.trim(),
@@ -302,14 +416,14 @@ const SwmsCategoryForm = () => {
           />
           <Autocomplete
             multiple
-            options={CATEGORIES}
-            value={workTypes}
-            onChange={(event, newValue) => setWorkTypes(newValue)}
+            options={HAZARD_TYPES}
+            value={hazardTypes}
+            onChange={(event, newValue) => setHazardTypes(newValue)}
             renderInput={(params) => (
               <TextField
                 {...params}
-                label="Work types"
-                placeholder={workTypes.length ? "" : "Select work types"}
+                label="Hazard type"
+                placeholder={hazardTypes.length ? "" : "Select hazard types"}
               />
             )}
             renderTags={(value, getTagProps) =>
@@ -319,6 +433,80 @@ const SwmsCategoryForm = () => {
               })
             }
           />
+        </Box>
+      </Paper>
+
+      <Paper sx={{ p: 3, mb: 3 }}>
+        <Typography variant="h5">High-risk construction work and PPE</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2 }}>
+          Tick the high-risk construction activities this task includes, and the
+          PPE required to do it. Both are added to a project SWMS when this
+          category is selected.
+        </Typography>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", md: "1.4fr 0.8fr" },
+            gap: 3,
+          }}
+        >
+          <Box>
+            <Typography sx={{ fontWeight: 700, mb: 1 }}>
+              High-risk activities ({highRiskActivities.length})
+            </Typography>
+            <Box
+              sx={{
+                maxHeight: 420,
+                overflowY: "auto",
+                border: "1px solid rgba(0,0,0,0.12)",
+                borderRadius: 1,
+                px: 1.5,
+                py: 1,
+              }}
+            >
+              <OptionChecklist
+                options={HIGH_RISK_ACTIVITIES}
+                selected={highRiskActivities}
+                onToggle={(value) =>
+                  setHighRiskActivities((current) => toggleValue(current, value))
+                }
+              />
+            </Box>
+          </Box>
+          <Box>
+            <Typography sx={{ fontWeight: 700, mb: 1 }}>
+              PPE ({ppe.length})
+            </Typography>
+            <Box
+              sx={{
+                border: "1px solid rgba(0,0,0,0.12)",
+                borderRadius: 1,
+                px: 1.5,
+                py: 1,
+              }}
+            >
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                Required PPE
+              </Typography>
+              <OptionChecklist
+                options={REQUIRED_PPE}
+                selected={ppe}
+                onToggle={(value) => setPpe((current) => toggleValue(current, value))}
+              />
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ fontWeight: 700, display: "block", mt: 1 }}
+              >
+                Task specific PPE
+              </Typography>
+              <OptionChecklist
+                options={TASK_SPECIFIC_PPE}
+                selected={ppe}
+                onToggle={(value) => setPpe((current) => toggleValue(current, value))}
+              />
+            </Box>
+          </Box>
         </Box>
       </Paper>
 
@@ -333,9 +521,6 @@ const SwmsCategoryForm = () => {
         >
           <Box>
             <Typography variant="h5">SWMS items</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Risk rating uses the 5×5 matrix. Probability × severity gives the score.
-            </Typography>
           </Box>
           <Button
             type="button"
@@ -347,39 +532,46 @@ const SwmsCategoryForm = () => {
         </Box>
 
         <Collapse in={matrixOpen}>
-          <TableContainer sx={{ mb: 2 }}>
-            <Table size="small">
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Risk rating uses the 5×5 matrix. A lower score is a higher risk.
+            High is 1–6, medium is 7–15, and low is 16–25.
+          </Typography>
+          <TableContainer sx={{ mb: 2, maxWidth: 760 }}>
+            <Table size="small" sx={{ tableLayout: "fixed" }}>
               <TableHead>
                 <TableRow sx={{ "&:hover": { backgroundColor: "transparent" } }}>
-                  <TableCell>Probability \ Severity</TableCell>
-                  {SEVERITY_OPTIONS.map((severity) => (
-                    <TableCell key={severity.value}>
-                      {severity.value} {severity.label}
+                  <TableCell sx={{ width: "22%", fontSize: "0.72rem", lineHeight: 1.2, whiteSpace: "normal" }}>
+                    Severity
+                  </TableCell>
+                  {PROBABILITY_OPTIONS.map((probability) => (
+                    <TableCell
+                      key={probability.value}
+                      align="center"
+                      sx={{ fontSize: "0.72rem", lineHeight: 1.2, whiteSpace: "normal", px: 0.5 }}
+                    >
+                      <Box sx={{ fontWeight: 700 }}>{probability.value}</Box>
+                      {probability.label}
                     </TableCell>
                   ))}
                 </TableRow>
               </TableHead>
               <TableBody>
-                {PROBABILITY_OPTIONS.map((probability) => (
-                  <TableRow key={probability.value}>
-                    <TableCell sx={{ fontWeight: 600 }}>
-                      {probability.value} {probability.label}
+                {SEVERITY_OPTIONS.map((severity) => (
+                  <TableRow
+                    key={severity.value}
+                    sx={{ "&:hover": { backgroundColor: "transparent" } }}
+                  >
+                    <TableCell sx={{ fontWeight: 700, fontSize: "0.75rem", lineHeight: 1.25, whiteSpace: "normal" }}>
+                      {severity.value} {severity.label}
                     </TableCell>
-                    {SEVERITY_OPTIONS.map((severity) => {
+                    {PROBABILITY_OPTIONS.map((probability) => {
                       const result = getSwmsRiskRating(
                         probability.value,
                         severity.value
                       );
                       return (
-                        <TableCell key={severity.value}>
-                          <Chip
-                            size="small"
-                            label={`${result.rating} (${result.score})`}
-                            sx={{
-                              ...RATING_COLOURS[result.rating],
-                              fontWeight: 700,
-                            }}
-                          />
+                        <TableCell key={probability.value} sx={matrixCellSx(result.rating)}>
+                          {result.score}
                         </TableCell>
                       );
                     })}
@@ -390,18 +582,35 @@ const SwmsCategoryForm = () => {
           </TableContainer>
         </Collapse>
 
-        <TableContainer sx={{ overflowX: "auto" }}>
-          <Table size="small" sx={{ minWidth: 1500 }}>
+        <TableContainer>
+          <Table
+            size="small"
+            sx={{
+              width: "100%",
+              tableLayout: "fixed",
+              "& .MuiTableCell-root": {
+                px: 0.75,
+                py: 0.75,
+                verticalAlign: "top",
+              },
+              "& .MuiTableCell-head": {
+                fontSize: "0.72rem",
+                lineHeight: 1.25,
+                whiteSpace: "normal",
+                verticalAlign: "bottom",
+              },
+            }}
+          >
             <TableHead>
               <TableRow sx={{ "&:hover": { backgroundColor: "transparent" } }}>
-                <TableCell sx={{ width: 48 }}>#</TableCell>
-                <TableCell sx={{ minWidth: 220 }}>Specific Work Procedures</TableCell>
-                <TableCell sx={{ minWidth: 180 }}>Hazard</TableCell>
-                <TableCell sx={{ minWidth: 200 }}>Risk Before Controls</TableCell>
-                <TableCell sx={{ minWidth: 200 }}>Control</TableCell>
-                <TableCell sx={{ minWidth: 200 }}>Risk After Controls</TableCell>
-                <TableCell sx={{ minWidth: 160 }}>Responsibility</TableCell>
-                <TableCell sx={{ width: 56 }} />
+                <TableCell sx={{ width: "5%" }}>#</TableCell>
+                <TableCell sx={{ width: "16%" }}>Specific work procedures</TableCell>
+                <TableCell sx={{ width: "13%" }}>Hazard</TableCell>
+                <TableCell sx={{ width: "16%" }}>Risk before controls</TableCell>
+                <TableCell sx={{ width: "15%" }}>Control</TableCell>
+                <TableCell sx={{ width: "16%" }}>Risk after controls</TableCell>
+                <TableCell sx={{ width: "13%" }}>Responsibility</TableCell>
+                <TableCell sx={{ width: "6%" }} />
               </TableRow>
             </TableHead>
             <TableBody>
@@ -419,7 +628,7 @@ const SwmsCategoryForm = () => {
                       placeholder="Specific work procedures"
                       fullWidth
                       multiline
-                      minRows={3}
+                      minRows={2}
                       size="small"
                       sx={itemTextFieldSx}
                     />
@@ -433,7 +642,7 @@ const SwmsCategoryForm = () => {
                       placeholder="Hazard"
                       fullWidth
                       multiline
-                      minRows={3}
+                      minRows={2}
                       size="small"
                       sx={itemTextFieldSx}
                     />
@@ -460,7 +669,7 @@ const SwmsCategoryForm = () => {
                       placeholder="Control"
                       fullWidth
                       multiline
-                      minRows={3}
+                      minRows={2}
                       size="small"
                       sx={itemTextFieldSx}
                     />
@@ -489,7 +698,7 @@ const SwmsCategoryForm = () => {
                       placeholder="Responsibility"
                       fullWidth
                       multiline
-                      minRows={3}
+                      minRows={2}
                       size="small"
                       sx={itemTextFieldSx}
                     />
@@ -497,8 +706,10 @@ const SwmsCategoryForm = () => {
                   <TableCell sx={{ verticalAlign: "top" }}>
                     <IconButton
                       type="button"
+                      size="small"
                       color="error"
                       aria-label={`Remove item ${index + 1}`}
+                      sx={{ p: 0.5 }}
                       onClick={() =>
                         setItems((current) =>
                           current.filter((row) => row.key !== item.key)

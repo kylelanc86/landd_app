@@ -9,6 +9,10 @@ const AsbestosRemovalJob = require('../models/AsbestosRemovalJob');
 const auth = require('../middleware/auth');
 const checkPermission = require('../middleware/checkPermission');
 const { ROLE_PERMISSIONS } = require('../config/permissions');
+const {
+  findOpenJobs,
+  isProjectClosingStatus,
+} = require('../services/openProjectJobsService');
 
 // Cache for project statuses
 const statusCache = {
@@ -651,6 +655,15 @@ router.put('/:id', auth, checkPermission(['projects.edit']), async (req, res) =>
     const previousName = project.name;
     const oldUserIds = (project.users || []).map(u => u.toString());
     
+    // Start the open-job check immediately so it overlaps the permission lookup.
+    const closingStatus = isProjectClosingStatus(req.body.status);
+    const alreadyClosing =
+      closingStatus &&
+      String(project.status || '').trim().toLowerCase() ===
+        String(req.body.status).trim().toLowerCase();
+    const openJobsPromise =
+      closingStatus && !alreadyClosing ? findOpenJobs(project._id) : null;
+
     // Check if user is trying to set status to "Job complete" and if they have permission
     if (req.body.status === "Job complete") {
       const user = await User.findById(req.user.id);
@@ -661,6 +674,7 @@ router.put('/:id', auth, checkPermission(['projects.edit']), async (req, res) =>
       // Admin and manager users can always set "Job complete"
       // Employee users need the canSetJobComplete permission
       if (user.role === 'employee' && !user.canSetJobComplete) {
+        openJobsPromise?.catch(() => {});
         return res.status(403).json({ 
           message: 'You do not have permission to set project status to "Job complete"',
           requiredPermission: 'canSetJobComplete'
@@ -669,6 +683,19 @@ router.put('/:id', auth, checkPermission(['projects.edit']), async (req, res) =>
       
       // When status is set to "Job complete", clear the end date
       req.body.endDate = null;
+    }
+
+    // Job complete and Cancelled are only allowed once every linked job is closed.
+    if (openJobsPromise) {
+      const openJobs = await openJobsPromise;
+      if (openJobs.length > 0) {
+        return res.status(409).json({
+          code: 'OPEN_JOBS',
+          targetStatus: req.body.status,
+          openJobs,
+          message: `Open jobs must be closed before the project status can be set to ${req.body.status}.`,
+        });
+      }
     }
     
     // Update project fields

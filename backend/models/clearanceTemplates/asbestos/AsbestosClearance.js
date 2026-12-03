@@ -316,6 +316,18 @@ const asbestosClearanceSchema = new mongoose.Schema(
 
 // Index for better query performance
 asbestosClearanceSchema.index({ projectId: 1, status: 1 });
+// Covered by the project close check so clearance photos and pdfBuffer stay on disk.
+asbestosClearanceSchema.index(
+  {
+    projectId: 1,
+    status: 1,
+    deletedAt: 1,
+    clearanceType: 1,
+    clearanceDate: 1,
+    asbestosRemovalist: 1,
+  },
+  { name: "asbestosClearance_open_check" }
+);
 asbestosClearanceSchema.index({ clearanceDate: 1 });
 asbestosClearanceSchema.index({ asbestosRemovalJobId: 1 });
 asbestosClearanceSchema.index({ projectId: 1, clearanceType: 1, clearanceDate: 1 });

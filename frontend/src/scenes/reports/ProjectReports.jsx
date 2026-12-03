@@ -60,6 +60,11 @@ import {
   getAxiosDownloadFilename,
   triggerBlobDownload,
 } from "../../utils/downloadFilename";
+import OpenJobsDialog, {
+  ReviewingJobsDialog,
+  getOpenJobsError,
+  isClosingProjectStatus,
+} from "../../components/OpenJobsDialog";
 
 const ProjectReports = () => {
   const { projectId } = useParams();
@@ -89,6 +94,11 @@ const ProjectReports = () => {
   const [isEditingStatus, setIsEditingStatus] = useState(false);
   const [newStatus, setNewStatus] = useState("");
   const [statusUpdateLoading, setStatusUpdateLoading] = useState(false);
+  const [openJobsDialog, setOpenJobsDialog] = useState({
+    open: false,
+    targetStatus: "",
+    openJobs: [],
+  });
 
   // Report processing state
   const [processingReport, setProcessingReport] = useState({
@@ -256,6 +266,17 @@ const ProjectReports = () => {
       setIsEditingStatus(false);
       setError(null);
     } catch (err) {
+      const openJobsError = getOpenJobsError(err);
+      if (openJobsError) {
+        setOpenJobsDialog({
+          open: true,
+          targetStatus: openJobsError.targetStatus || newStatus,
+          openJobs: openJobsError.openJobs,
+        });
+        setNewStatus(project.status || "");
+        setIsEditingStatus(false);
+        return;
+      }
       console.error("Error updating project status:", err);
       setError("Failed to update project status");
     } finally {
@@ -1395,6 +1416,8 @@ const ProjectReports = () => {
           analyst = "Unknown Analyst";
         }
 
+        const isLdSupplied = fullJob.supplyType === "ld";
+
         // Prepare sample items for the report
         const sampleItemsForReport = sampleItems
           .filter(
@@ -1403,11 +1426,14 @@ const ProjectReports = () => {
           )
           .map((item, index) => ({
             itemNumber: index + 1,
-            sampleReference: item.labReference || `Sample ${index + 1}`,
+            sampleReference: isLdSupplied
+              ? item.clientReference || `Sample ${index + 1}`
+              : item.labReference || `Sample ${index + 1}`,
             labReference: item.labReference || `Sample ${index + 1}`,
-            locationDescription:
-              item.clientReference || item.sampleDescription || "N/A",
-            clientReference: item.clientReference,
+            locationDescription: isLdSupplied
+              ? item.analysisData?.sampleDescription || item.sampleDescription || "N/A"
+              : item.clientReference || item.sampleDescription || "N/A",
+            ...(isLdSupplied ? {} : { clientReference: item.clientReference }),
             analysisData: item.analysisData,
           }));
 
@@ -1416,9 +1442,11 @@ const ProjectReports = () => {
           _id: fullJob._id,
           projectId: fullJob.projectId,
           jobType: fullJob.jobType,
+          supplyType: fullJob.supplyType || "client",
           status: fullJob.status,
           analysisDate: fullJob.analysisDate,
           sampleReceiptDate: fullJob.sampleReceiptDate,
+          LAA: isLdSupplied ? fullJob.sampledBy || null : undefined,
           revision: fullJob.revision || 0,
           reportReference: fullJob.reportReference || null,
         };
@@ -3016,6 +3044,19 @@ const ProjectReports = () => {
           <Button onClick={() => setCocFullScreenOpen(false)}>Close</Button>
         </DialogActions>
       </Dialog>
+
+      <ReviewingJobsDialog
+        open={statusUpdateLoading && isClosingProjectStatus(newStatus)}
+      />
+
+      <OpenJobsDialog
+        open={openJobsDialog.open}
+        targetStatus={openJobsDialog.targetStatus}
+        openJobs={openJobsDialog.openJobs}
+        onClose={() =>
+          setOpenJobsDialog({ open: false, targetStatus: "", openJobs: [] })
+        }
+      />
     </Box>
   );
 };

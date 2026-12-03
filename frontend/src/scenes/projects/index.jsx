@@ -62,6 +62,11 @@ import AddIcon from "@mui/icons-material/Add";
 
 import { debounce } from "lodash";
 import { removeProjectFromCache } from "../../utils/reportsCache";
+import OpenJobsDialog, {
+  ReviewingJobsDialog,
+  getOpenJobsError,
+  isClosingProjectStatus,
+} from "../../components/OpenJobsDialog";
 
 const DEPARTMENTS = [
   "Asbestos & HAZMAT",
@@ -255,6 +260,13 @@ const Projects = ({ initialFilters = {} }) => {
   const [dependencyInfo, setDependencyInfo] = useState(null);
   const [deleteConfirmationText, setDeleteConfirmationText] = useState("");
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [openJobsDialog, setOpenJobsDialog] = useState({
+    open: false,
+    targetStatus: "",
+    openJobs: [],
+  });
+  const [reviewingJobs, setReviewingJobs] = useState(false);
+  const reviewingJobsRef = useRef(false);
   const [clients, setClients] = useState([]);
   const [users, setUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
@@ -1498,7 +1510,15 @@ const Projects = ({ initialFilters = {} }) => {
   };
 
   const handleStatusChange = async (projectId, newStatus) => {
+    if (reviewingJobsRef.current) return;
+
     const statusChangeStartTime = performance.now();
+    const checkingOpenJobs = isClosingProjectStatus(newStatus);
+    if (checkingOpenJobs) {
+      reviewingJobsRef.current = true;
+      setStatusDropdownAnchor(null);
+      setReviewingJobs(true);
+    }
 
     try {
       // Find the current project to preserve its users
@@ -1578,9 +1598,22 @@ const Projects = ({ initialFilters = {} }) => {
 
       const totalTime = performance.now() - statusChangeStartTime;
     } catch (error) {
-      const totalTime = performance.now() - statusChangeStartTime;
-
-      // You might want to show an error message to the user here
+      const openJobsError = getOpenJobsError(error);
+      if (openJobsError) {
+        setStatusDropdownAnchor(null);
+        setOpenJobsDialog({
+          open: true,
+          targetStatus: openJobsError.targetStatus || newStatus,
+          openJobs: openJobsError.openJobs,
+        });
+        return;
+      }
+      showSnackbar("Failed to update project status", "error");
+    } finally {
+      if (checkingOpenJobs) {
+        reviewingJobsRef.current = false;
+        setReviewingJobs(false);
+      }
     }
   };
 
@@ -2956,6 +2989,17 @@ const Projects = ({ initialFilters = {} }) => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ReviewingJobsDialog open={reviewingJobs} />
+
+      <OpenJobsDialog
+        open={openJobsDialog.open}
+        targetStatus={openJobsDialog.targetStatus}
+        openJobs={openJobsDialog.openJobs}
+        onClose={() =>
+          setOpenJobsDialog({ open: false, targetStatus: "", openJobs: [] })
+        }
+      />
 
       {/* Dependency Error Dialog */}
       <Dialog

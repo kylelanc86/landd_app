@@ -201,6 +201,7 @@ const mycometerJobSchema = new mongoose.Schema(
 );
 
 mycometerJobSchema.index({ projectId: 1 });
+mycometerJobSchema.index({ projectId: 1, status: 1 });
 mycometerJobSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model('MycometerJob', mycometerJobSchema);

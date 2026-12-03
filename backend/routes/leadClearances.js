@@ -625,6 +625,8 @@ router.post("/:id/revise-report", auth, checkPermission(permEdit), async (req, r
         revisedBy: req.user._id || req.user.id,
         pdfBuffer: request.pdfBuffer,
         filename: request.filename,
+        issuedAt: clearance.reportIssueDate,
+        approvedBy: clearance.reportApprovedBy,
       });
       const newRevision = currentRevision + 1;
       clearance.revision = newRevision;
@@ -643,7 +645,11 @@ router.post("/:id/revise-report", auth, checkPermission(permEdit), async (req, r
     clearance.authorisationRequestedBy = undefined;
     clearance.authorisationRequestedByEmail = undefined;
     clearance.reportViewedAt = undefined;
+    clearance.reportIssueDate = undefined;
+    clearance.reportReference = undefined;
     clearance.markModified("reportApprovedBy");
+    clearance.markModified("reportIssueDate");
+    clearance.markModified("reportReference");
     clearance.updatedBy = req.user.id;
     clearClearancePdfFields(clearance);
     await clearance.save();
@@ -656,6 +662,8 @@ router.post("/:id/revise-report", auth, checkPermission(permEdit), async (req, r
           authorisationRequestedBy: 1,
           authorisationRequestedByEmail: 1,
           reportViewedAt: 1,
+          reportIssueDate: 1,
+          reportReference: 1,
         },
       },
     );

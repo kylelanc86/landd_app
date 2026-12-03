@@ -633,21 +633,33 @@ export async function generateLeadMonitoringShiftReport({
       ? job.projectId.projectId.name
       : null) ||
     "";
-  const issueDate = shift?.reportIssueDate || null;
+  const isAuthorised = Boolean(
+    shift?.reportApprovedBy && String(shift.reportApprovedBy).trim(),
+  );
+  const issueDate = isAuthorised ? shift?.reportIssueDate || null : null;
   const revision = shift?.revision || 0;
   const sequenceNumber = shift?.sequenceNumber;
-  const reportReference =
-    toReportReference(shift?.reportReference) ||
-    toReportReference(
-      buildLeadAirMonitoringFilename({
-        projectId: projectID,
-        siteName: siteNameForFilename,
-        reportIssueDate: issueDate,
-        sequenceNumber,
-        includeRevision: false,
-        includeExtension: false,
-      }),
-    );
+  const reportReference = isAuthorised
+    ? toReportReference(shift?.reportReference) ||
+      toReportReference(
+        buildLeadAirMonitoringFilename({
+          projectId: projectID,
+          siteName: siteNameForFilename,
+          reportIssueDate: issueDate,
+          sequenceNumber,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      )
+    : toReportReference(
+        buildLeadAirMonitoringFilename({
+          projectId: projectID,
+          siteName: siteNameForFilename,
+          reportIssueDate: null,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      );
   const filename = withRevisionAndExtension(reportReference, revision, true);
 
   const hasNextDaySample = sortedSamples.some(sampleFinishesNextDay);

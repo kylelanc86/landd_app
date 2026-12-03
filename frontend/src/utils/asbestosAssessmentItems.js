@@ -132,3 +132,47 @@ export function healReferredFlags(items) {
 
   return { items: list, changed };
 }
+
+export function isVisuallyAssessedAsbestosContent(asbestosContent) {
+  const s = String(asbestosContent || "").trim();
+  return (
+    s === "Visually Assessed as Non-Asbestos" ||
+    s === "Visually Assessed as Non-asbestos" ||
+    s === "Visually Assessed as Non-ACM" ||
+    s === "Visually Assessed as Asbestos"
+  );
+}
+
+/** Placeholder ref used while a duplicated sampled item is waiting for a real reference. */
+export function isTemporaryDuplicateSampleRef(ref) {
+  return String(ref || "").trim().toUpperCase().startsWith("LD-DUP-");
+}
+
+/** Primary samples that belong on the L&D job. */
+export function primaryLabSamples(items) {
+  return getPrimarySampledItems(items, {
+    excludeVisuallyAssessed: (item) =>
+      isVisuallyAssessedAsbestosContent(item.asbestosContent),
+  }).filter((item) => !isTemporaryDuplicateSampleRef(item.sampleReference));
+}
+
+export function labSampleRefSet(items) {
+  return new Set(
+    primaryLabSamples(items)
+      .map((item) => String(item.sampleReference || "").trim())
+      .filter(Boolean),
+  );
+}
+
+export function assessmentSamplesAreWithLab(assessment) {
+  if (!assessment || assessment.noSamplesCollected === true) return false;
+  return (
+    assessment.samplesReceivedDate != null ||
+    (assessment.labSamplesStatus != null && assessment.labSamplesStatus !== "")
+  );
+}
+
+/** Shallow-copy items so referred-flag healing does not mutate the list on screen. */
+export function copyItemsForLabDiff(items) {
+  return (items || []).map((item) => ({ ...item }));
+}

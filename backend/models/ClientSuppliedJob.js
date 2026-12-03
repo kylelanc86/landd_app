@@ -177,6 +177,20 @@ clientSuppliedJobSchema.pre('save', function(next) {
 
 // Create indexes
 clientSuppliedJobSchema.index({ projectId: 1 });
+// Covered by the project close check so sample bodies and chain-of-custody files stay on disk.
+clientSuppliedJobSchema.index(
+  {
+    projectId: 1,
+    archived: 1,
+    status: 1,
+    supplyType: 1,
+    linkedAssessmentId: 1,
+    jobType: 1,
+    jobNumber: 1,
+    sampleReceiptDate: 1,
+  },
+  { name: 'clientSuppliedJob_open_check_v2' },
+);
 clientSuppliedJobSchema.index({ status: 1 });
 clientSuppliedJobSchema.index(
   { archived: 1, status: 1, projectId: 1 },

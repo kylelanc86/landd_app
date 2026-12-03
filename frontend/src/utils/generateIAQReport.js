@@ -166,18 +166,30 @@ export async function generateIAQReport({ record, allRecords, samples, openInNew
 
   // Get IAQ reference
   const iaqReference = generateIAQReference(record);
-  const issueDate = reportIssueDate || record?.reportIssueDate || null;
+  const approvedByName = reportApprovedBy || record?.reportApprovedBy;
+  const isAuthorised = Boolean(approvedByName && String(approvedByName).trim());
+  const issueDate = isAuthorised
+    ? reportIssueDate || record?.reportIssueDate || null
+    : null;
   const revision = record?.revision || 0;
-  const reportReference =
-    toReportReference(record?.reportReference) ||
-    toReportReference(
-      buildIAQFilename({
-        monitoringDate: record?.monitoringDate,
-        reportIssueDate: issueDate,
-        includeRevision: false,
-        includeExtension: false,
-      }),
-    );
+  const reportReference = isAuthorised
+    ? toReportReference(record?.reportReference) ||
+      toReportReference(
+        buildIAQFilename({
+          monitoringDate: record?.monitoringDate,
+          reportIssueDate: issueDate,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      )
+    : toReportReference(
+        buildIAQFilename({
+          monitoringDate: record?.monitoringDate,
+          reportIssueDate: null,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      );
   const filename = withRevisionAndExtension(reportReference, revision, true);
 
   // Document definition

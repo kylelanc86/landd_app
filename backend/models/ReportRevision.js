@@ -44,6 +44,14 @@ const reportRevisionSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    /** Issue date of the superseded revision. Kept so later versions do not overwrite it. */
+    issuedAt: {
+      type: Date,
+    },
+    /** Person who authorised the superseded revision. */
+    approvedBy: {
+      type: String,
+    },
     pdfFilename: {
       type: String,
       required: true,

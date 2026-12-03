@@ -25,6 +25,7 @@ import ResetPassword from "./scenes/login/ResetPassword";
 import SetupPassword from "./scenes/auth/SetupPassword";
 import ProjectInformation from "./scenes/projects/ProjectInformation";
 import ProjectSwms from "./scenes/projects/ProjectSwms";
+import ProjectSwmsList from "./scenes/projects/ProjectSwmsList";
 import Timesheets from "./scenes/timesheets";
 import TimesheetReview from "./scenes/timesheets/review";
 import MonthlyTimesheet from "./scenes/timesheets/monthly";
@@ -496,12 +497,22 @@ function App() {
                                   }
                                 />
                                 <Route
-                                  path="/projects/:id/swms"
+                                  path="/projects/:id/swms/form"
                                   element={
                                     <PermissionRoute
                                       requiredPermissions={["projects.view"]}
                                     >
                                       <ProjectSwms />
+                                    </PermissionRoute>
+                                  }
+                                />
+                                <Route
+                                  path="/projects/:id/swms"
+                                  element={
+                                    <PermissionRoute
+                                      requiredPermissions={["projects.view"]}
+                                    >
+                                      <ProjectSwmsList />
                                     </PermissionRoute>
                                   }
                                 />

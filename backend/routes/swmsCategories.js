@@ -5,22 +5,41 @@ const SwmsCategory = require('../models/SwmsCategory');
 const auth = require('../middleware/auth');
 const checkPermission = require('../middleware/checkPermission');
 const { getSwmsRiskRating, parseLevel } = require('../utils/swmsRiskMatrix');
+const { HAZARD_TYPES, HIGH_RISK_ACTIVITIES, PPE_OPTIONS } = require('../utils/swmsOptions');
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const normaliseWorkTypes = (workTypes) => {
-  if (!Array.isArray(workTypes)) return [];
-  const seen = new Set();
-  const result = [];
-  workTypes.forEach((value) => {
+const normaliseAllowed = (values, allowed) => {
+  if (!Array.isArray(values)) return [];
+  const allowedSet = new Set(allowed);
+  const selected = new Set();
+  values.forEach((value) => {
     const text = String(value || '').trim();
-    if (!text || text.length > 200) return;
-    const key = text.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    result.push(text);
+    if (text && allowedSet.has(text)) selected.add(text);
   });
-  return result;
+  return allowed.filter((item) => selected.has(item));
+};
+
+const normaliseHazardTypes = (values) => {
+  if (!Array.isArray(values)) return [];
+  const byKey = new Map(HAZARD_TYPES.map((item) => [item.toLowerCase(), item]));
+  const selected = new Set();
+  values.forEach((value) => {
+    const canonical = byKey.get(String(value || '').trim().toLowerCase());
+    if (canonical) selected.add(canonical);
+  });
+  return HAZARD_TYPES.filter((item) => selected.has(item));
+};
+
+const presentCategory = (category) => {
+  const doc = typeof category.toObject === 'function' ? category.toObject() : { ...category };
+  const source = Array.isArray(doc.hazardTypes) && doc.hazardTypes.length
+    ? doc.hazardTypes
+    : doc.workTypes;
+  return {
+    ...doc,
+    hazardTypes: normaliseHazardTypes(source),
+  };
 };
 
 const toRisk = (risk) => {
@@ -83,7 +102,7 @@ router.get('/', auth, async (req, res) => {
     const categories = await SwmsCategory.find({ isActive: true }).sort({ name: 1 });
     res.json({
       success: true,
-      data: categories,
+      data: categories.map(presentCategory),
     });
   } catch (error) {
     console.error('Error fetching SWMS categories:', error);
@@ -117,7 +136,7 @@ router.get('/:id', auth, async (req, res) => {
 
     res.json({
       success: true,
-      data: category,
+      data: presentCategory(category),
     });
   } catch (error) {
     console.error('Error fetching SWMS category:', error);
@@ -131,13 +150,22 @@ router.get('/:id', auth, async (req, res) => {
 router.post('/', auth, checkPermission('admin.create'), async (req, res) => {
   try {
     const name = String(req.body.name || '').trim();
-    const workTypes = normaliseWorkTypes(req.body.workTypes);
+    const hazardTypes = normaliseHazardTypes(req.body.hazardTypes ?? req.body.workTypes);
+    const highRiskActivities = normaliseAllowed(req.body.highRiskActivities, HIGH_RISK_ACTIVITIES);
+    const ppe = normaliseAllowed(req.body.ppe, PPE_OPTIONS);
     const items = normaliseItems(req.body.items);
 
     if (!name) {
       return res.status(400).json({
         success: false,
         message: 'Category name is required',
+      });
+    }
+
+    if (hazardTypes.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Select at least one hazard type',
       });
     }
 
@@ -151,14 +179,17 @@ router.post('/', auth, checkPermission('admin.create'), async (req, res) => {
 
     const category = await SwmsCategory.create({
       name,
-      workTypes,
+      hazardTypes,
+      workTypes: hazardTypes,
+      highRiskActivities,
+      ppe,
       items,
       createdBy: req.user._id,
     });
 
     res.status(201).json({
       success: true,
-      data: category,
+      data: presentCategory(category),
     });
   } catch (error) {
     console.error('Error creating SWMS category:', error);
@@ -172,13 +203,22 @@ router.post('/', auth, checkPermission('admin.create'), async (req, res) => {
 router.put('/:id', auth, checkPermission('admin.update'), async (req, res) => {
   try {
     const name = String(req.body.name || '').trim();
-    const workTypes = normaliseWorkTypes(req.body.workTypes);
+    const hazardTypes = normaliseHazardTypes(req.body.hazardTypes ?? req.body.workTypes);
+    const highRiskActivities = normaliseAllowed(req.body.highRiskActivities, HIGH_RISK_ACTIVITIES);
+    const ppe = normaliseAllowed(req.body.ppe, PPE_OPTIONS);
     const items = normaliseItems(req.body.items);
 
     if (!name) {
       return res.status(400).json({
         success: false,
         message: 'Category name is required',
+      });
+    }
+
+    if (hazardTypes.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Select at least one hazard type',
       });
     }
 
@@ -194,7 +234,10 @@ router.put('/:id', auth, checkPermission('admin.update'), async (req, res) => {
       { _id: req.params.id, isActive: true },
       {
         name,
-        workTypes,
+        hazardTypes,
+        workTypes: hazardTypes,
+        highRiskActivities,
+        ppe,
         items,
         updatedBy: req.user._id,
       },
@@ -210,7 +253,7 @@ router.put('/:id', auth, checkPermission('admin.update'), async (req, res) => {
 
     res.json({
       success: true,
-      data: category,
+      data: presentCategory(category),
     });
   } catch (error) {
     console.error('Error updating SWMS category:', error);

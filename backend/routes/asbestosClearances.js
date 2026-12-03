@@ -1604,6 +1604,12 @@ router.post("/:id/revise-report", auth, checkPermission("asbestos.edit"), async 
         revisedBy: req.user._id || req.user.id,
         pdfBuffer: request.pdfBuffer,
         filename: request.filename,
+        issuedAt: isEnclosure
+          ? clearance.enclosureCertificateIssueDate
+          : clearance.reportIssueDate,
+        approvedBy: isEnclosure
+          ? clearance.enclosureCertificateApprovedBy
+          : clearance.reportApprovedBy,
       });
       const newRevision = currentRevision + 1;
       clearance.revision = newRevision;
@@ -1623,7 +1629,11 @@ router.post("/:id/revise-report", auth, checkPermission("asbestos.edit"), async 
     if (isEnclosure) {
       clearEnclosureCertificateApprovalFields(clearance);
       clearance.enclosureCertificateViewedAt = undefined;
+      clearance.enclosureCertificateIssueDate = undefined;
+      clearance.enclosureCertificateReportReference = undefined;
       clearance.markModified("enclosureCertificateViewedAt");
+      clearance.markModified("enclosureCertificateIssueDate");
+      clearance.markModified("enclosureCertificateReportReference");
       clearEnclosureCertificatePdfFields(clearance);
     } else {
       if (clearance.reportApprovedBy) {
@@ -1632,6 +1642,10 @@ router.post("/:id/revise-report", auth, checkPermission("asbestos.edit"), async 
         clearance.authorisationRequestedByEmail = undefined;
         clearance.markModified("reportApprovedBy");
       }
+      clearance.reportIssueDate = undefined;
+      clearance.reportReference = undefined;
+      clearance.markModified("reportIssueDate");
+      clearance.markModified("reportReference");
       clearance.reportViewedAt = undefined;
       clearance.markModified("reportViewedAt");
       clearClearancePdfFields(clearance);
@@ -1648,6 +1662,8 @@ router.post("/:id/revise-report", auth, checkPermission("asbestos.edit"), async 
               enclosureCertificateAuthorisationRequestedBy: 1,
               enclosureCertificateAuthorisationRequestedByEmail: 1,
               enclosureCertificateViewedAt: 1,
+              enclosureCertificateIssueDate: 1,
+              enclosureCertificateReportReference: 1,
             },
           }
         : {
@@ -1656,6 +1672,8 @@ router.post("/:id/revise-report", auth, checkPermission("asbestos.edit"), async 
               authorisationRequestedBy: 1,
               authorisationRequestedByEmail: 1,
               reportViewedAt: 1,
+              reportIssueDate: 1,
+              reportReference: 1,
             },
           },
     );

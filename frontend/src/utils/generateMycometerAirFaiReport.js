@@ -431,8 +431,9 @@ export async function generateMycometerAirReport({
         includeAllergen ? allergenAnalysis?.reportApprovedBy : "",
       )
     : "";
-  const storedIssueDate =
-    includedAnalyses.map((item) => item.reportIssueDate).find(Boolean) || null;
+  const storedIssueDate = allAuthorised
+    ? includedAnalyses.map((item) => item.reportIssueDate).find(Boolean) || null
+    : null;
   const versionControlContent = buildVersionControlContent(
     await loadVersionControlRows({
       reportType: "mycometer",

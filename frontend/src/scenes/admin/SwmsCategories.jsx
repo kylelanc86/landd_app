@@ -107,7 +107,9 @@ const SwmsCategories = () => {
           <Box>
             <Typography variant="h5">Categories</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Each category groups SWMS items for the selected work types.
+              Each category is a high-risk task. It stores the construction
+              activities, PPE, and SWMS items added to a project SWMS when the
+              task is selected.
             </Typography>
           </Box>
           <Button
@@ -150,17 +152,29 @@ const SwmsCategories = () => {
                   width="100%"
                   gap={1}
                   pr={1}
+                  flexWrap="wrap"
                 >
                   <Box flexGrow={1} minWidth={0}>
                     <Typography sx={{ fontWeight: 600 }}>
                       {category.name}
                     </Typography>
-                    {category.workTypes?.length ? (
+                    {(category.hazardTypes?.length || category.workTypes?.length) ? (
                       <Typography variant="body2" color="text.secondary" noWrap>
-                        {category.workTypes.join(", ")}
+                        {(category.hazardTypes?.length
+                          ? category.hazardTypes
+                          : category.workTypes
+                        ).join(", ")}
                       </Typography>
                     ) : null}
                   </Box>
+                  <Chip
+                    size="small"
+                    label={`${category.highRiskActivities?.length || 0} activities`}
+                  />
+                  <Chip
+                    size="small"
+                    label={`${category.ppe?.length || 0} PPE`}
+                  />
                   <Chip
                     size="small"
                     label={`${category.items?.length || 0} ${
@@ -192,6 +206,22 @@ const SwmsCategories = () => {
                 </Box>
               </AccordionSummary>
               <AccordionDetails>
+                {category.highRiskActivities?.length ? (
+                  <Typography variant="body2" sx={{ mb: 1 }}>
+                    <Box component="span" sx={{ fontWeight: 700 }}>
+                      High-risk activities:{" "}
+                    </Box>
+                    {category.highRiskActivities.join("; ")}
+                  </Typography>
+                ) : null}
+                {category.ppe?.length ? (
+                  <Typography variant="body2" sx={{ mb: 1 }}>
+                    <Box component="span" sx={{ fontWeight: 700 }}>
+                      PPE:{" "}
+                    </Box>
+                    {category.ppe.join(", ")}
+                  </Typography>
+                ) : null}
                 {category.items?.length ? (
                   <List dense disablePadding>
                     {category.items.map((item, index) => (

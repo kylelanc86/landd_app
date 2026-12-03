@@ -194,38 +194,51 @@ export async function generateShiftReport({ shift, job, samples, project, openIn
     project?.name ||
     job?.projectId?.name ||
     '';
-  const issueDate = shift?.reportIssueDate || null;
+  const isAuthorised = Boolean(
+    shift?.reportApprovedBy && String(shift.reportApprovedBy).trim(),
+  );
+  let issueDate = isAuthorised ? shift?.reportIssueDate || null : null;
   const revision = shift?.revision || 0;
   const sequenceNumber = shift?.sequenceNumber;
   const filenameBuilder = isClientSupplied
     ? buildFibreCountFilename
     : buildAsbestosAirMonitoringFilename;
-  const reportReference =
-    toReportReference(shift?.reportReference) ||
-    toReportReference(
-      filenameBuilder({
-        projectId: projectID,
-        siteName,
-        reportIssueDate: issueDate,
-        sequenceNumber,
-        includeRevision: false,
-        includeExtension: false,
-      }),
-    );
+  const reportReference = isAuthorised
+    ? toReportReference(shift?.reportReference) ||
+      toReportReference(
+        filenameBuilder({
+          projectId: projectID,
+          siteName,
+          reportIssueDate: issueDate,
+          sequenceNumber,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      )
+    : toReportReference(
+        filenameBuilder({
+          projectId: projectID,
+          siteName,
+          reportIssueDate: null,
+          includeRevision: false,
+          includeExtension: false,
+        }),
+      );
   const filename = withRevisionAndExtension(reportReference, revision, true);
-  const versionControlContent = buildVersionControlContent(
-    await loadVersionControlRows({
-      reportType: isClientSupplied
-        ? "fibre_count"
-        : shift?.jobModel === "LeadRemovalJob"
-          ? "lead_shift"
-          : "shift",
-      reportId: shift?._id,
-      revision,
-      approvedBy: shift?.reportApprovedBy,
-      issueDate,
-    }),
-  );
+  const versionRows = await loadVersionControlRows({
+    reportType: isClientSupplied
+      ? "fibre_count"
+      : shift?.jobModel === "LeadRemovalJob"
+        ? "lead_shift"
+        : "shift",
+    reportId: shift?._id,
+    revision,
+    approvedBy: shift?.reportApprovedBy,
+    issueDate,
+  });
+  const currentVersionDate = versionRows.find((row) => row.number === revision)?.rawDate;
+  if (currentVersionDate) issueDate = currentVersionDate;
+  const versionControlContent = buildVersionControlContent(versionRows);
   
   // Determine base URL for fonts - use window.location.origin to avoid CORS issues
   // Use window.location.origin to load fonts from the same origin as the app

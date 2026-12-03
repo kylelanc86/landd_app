@@ -82,7 +82,7 @@ const AdminDashboard = () => {
     {
       id: "swms",
       title: "SWMS",
-      description: "Create SWMS categories and the items grouped in each category",
+      description: "Set up SWMS tasks, the high-risk activities and PPE they include, and their items",
       icon: <HealthAndSafetyIcon />,
       path: "/admin/swms",
       requiredPermission: "admin.view",
